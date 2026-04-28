@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sigilauth.com/schemas/mpa.json",
+  "title": "MPA Schemas",
+  "description": "JSON schemas for multi-party authorization",
+  "definitions": {
+    "MPAGroupMember": {
+      "type": "object",
+      "required": ["fingerprint", "device_public_key"],
+      "properties": {
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "device_public_key": {
+          "type": "string",
+          "description": "Base64-encoded compressed P-256 public key"
+        }
+      }
+    },
+    "MPAGroup": {
+      "type": "object",
+      "required": ["members"],
+      "properties": {
+        "members": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/MPAGroupMember" },
+          "minItems": 1
+        }
+      }
+    },
+    "MPARequest": {
+      "type": "object",
+      "required": ["request_id", "action", "required", "groups"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "action": {
+          "type": "object",
+          "required": ["type", "description"],
+          "properties": {
+            "type": { "type": "string" },
+            "description": { "type": "string" },
+            "params": { "type": "object" }
+          }
+        },
+        "required": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of groups that must approve"
+        },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/MPAGroup" },
+          "minItems": 1
+        },
+        "reject_policy": {
+          "type": "string",
+          "enum": ["continue", "reject_on_first"],
+          "default": "continue"
+        },
+        "expires_in_seconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 900,
+          "default": 300
+        }
+      }
+    },
+    "MPANotification": {
+      "type": "object",
+      "required": ["type", "request_id", "server_id", "fingerprint", "server_ephemeral_public", "encrypted_payload", "server_signature", "quorum", "expires_at", "respond_to"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "mpa_challenge"
+        },
+        "request_id": { "type": "string" },
+        "server_id": { "type": "string" },
+        "fingerprint": { "type": "string" },
+        "server_ephemeral_public": {
+          "type": "string",
+          "description": "Base64-encoded ephemeral P-256 public key for ECIES"
+        },
+        "encrypted_payload": {
+          "type": "string",
+          "description": "Base64-encoded ECIES ciphertext"
+        },
+        "server_signature": { "type": "string" },
+        "quorum": {
+          "type": "object",
+          "required": ["required_groups", "total_groups"],
+          "properties": {
+            "required_groups": { "type": "integer" },
+            "total_groups": { "type": "integer" }
+          }
+        },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "respond_to": { "type": "string", "format": "uri" }
+      }
+    },
+    "MPAResponse": {
+      "type": "object",
+      "required": ["request_id", "device_public_key", "decision", "signature", "timestamp"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "device_public_key": { "type": "string" },
+        "decision": {
+          "type": "string",
+          "enum": ["approved", "rejected"]
+        },
+        "signature": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "MPAClearNotification": {
+      "type": "object",
+      "required": ["type", "request_id", "reason", "message"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "mpa_clear"
+        },
+        "request_id": { "type": "string" },
+        "reason": {
+          "type": "string",
+          "enum": ["group_satisfied", "approved", "rejected", "expired"]
+        },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

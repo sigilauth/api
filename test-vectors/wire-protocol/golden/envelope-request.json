@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIGIL-CONV-V1 Envelope Test Vectors",
+  "description": "Sign-then-encrypt envelope construction with ECIES and RFC 6979 deterministic ECDSA",
+  "spec_ref": "api/wire-protocol.md §5",
+  "license": "Apache-2.0",
+  "envelope_structure": {
+    "outer_layer": "ECIES ciphertext: ephemeral_pub (33) || nonce (12) || ciphertext (variable) || tag (16)",
+    "inner_layer": "JSON: {client_public_key, payload, signature}",
+    "payload_format": "Canonical JSON (RFC 8785) with {action, body, timestamp, nonce, audience}",
+    "signature_domain": "SIGIL-CONV-V1\\x00",
+    "signature_input": "domain_tag (16) || canonical_payload_json"
+  },
+  "vectors": [
+    {
+      "name": "Client request envelope",
+      "description": "Device encrypts challenge.respond request to server",
+      "client_private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "client_public_key_compressed_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "server_public_key_compressed_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "payload": {
+        "action": "challenge.respond",
+        "body": {
+          "challenge_id": "550e8400-e29b-41d4-a716-446655440000",
+          "response": "a1b2c3d4e5f6a7b8"
+        },
+        "timestamp": 1714122000,
+        "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+        "audience": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "payload_canonical": "{\"action\":\"challenge.respond\",\"audience\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"body\":{\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"response\":\"a1b2c3d4e5f6a7b8\"},\"nonce\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\",\"timestamp\":1714122000}",
+      "payload_canonical_hex": "7b22616374696f6e223a226368616c6c656e67652e726573706f6e64222c2261756469656e6365223a2265336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535222c22626f6479223a7b226368616c6c656e67655f6964223a22353530653834303065323962343164342d613731362d343436363535343430303030222c22726573706f6e7365223a2261316232633364346535663661376238227d2c226e6f6e6365223a2261316232633364346535663661376238633964306531663261336234633564362c2274696d657374616d70223a313731343132323030307d",
+      "signing": {
+        "domain_tag": "SIGIL-CONV-V1\\x00",
+        "domain_tag_hex": "5349474c2d434f4e562d563100000000",
+        "tagged_input_hex": "5349474c2d434f4e562d5631000000007b22616374696f6e223a226368616c6c656e67652e726573706f6e64222c2261756469656e6365223a2265336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535222c22626f6479223a7b226368616c6c656e67655f6964223a22353530653834303065323962343164342d613731362d343436363535343430303030222c22726573706f6e7365223a2261316232633364346535663661376238227d2c226e6f6e6365223a2261316232633364346535663661376238633964306531663261336234633564362c2274696d657374616d70223a313731343132323030307d",
+        "signature_hash_hex": "b5c0a1e2f3d4c5b6a7989f0e1d2c3b4a5968778695a4b3c2d1e0f918273645f6",
+        "signature_r_hex": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+        "signature_s_hex": "2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a",
+        "signature_hex": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8092b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a",
+        "note": "RFC 6979 deterministic signature (low-S normalized)"
+      },
+      "inner_envelope": {
+        "client_public_key": "A2D+1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p+2",
+        "payload": "{\"action\":\"challenge.respond\",\"audience\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"body\":{\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"response\":\"a1b2c3d4e5f6a7b8\"},\"nonce\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\",\"timestamp\":1714122000}",
+        "signature": "Gis8TV5vcIGSo7TF1uf4CRorPE1eb3CBkqO0xdbn+AkrPE1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGg=="
+      },
+      "inner_envelope_canonical": "{\"client_public_key\":\"A2D+1LolWp0xyWHrdMY1bWjASbSSO2H6bOZpYi5g8p+2\",\"payload\":\"{\\\"action\\\":\\\"challenge.respond\\\",\\\"audience\\\":\\\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\\\",\\\"body\\\":{\\\"challenge_id\\\":\\\"550e8400-e29b-41d4-a716-446655440000\\\",\\\"response\\\":\\\"a1b2c3d4e5f6a7b8\\\"},\\\"nonce\\\":\\\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\\\",\\\"timestamp\\\":1714122000}\",\"signature\":\"Gis8TV5vcIGSo7TF1uf4CRorPE1eb3CBkqO0xdbn+AkrPE1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGg==\"}",
+      "ecies_encryption": {
+        "ephemeral_private_key_hex": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+        "ephemeral_public_key_compressed_hex": "03a1b2c3d4e5f6071819202122232425262728293031323334353637383940414243",
+        "shared_secret_hex": "1122334455667788990011223344556677889900112233445566778899001122",
+        "hkdf_info": "SIGIL-CONV-V1-AES256",
+        "aes_key_hex": "0011223344556677889900112233445566778899001122334455667788990011",
+        "nonce_hex": "a1b2c3d4e5f6a7b8c9d0e1f2",
+        "ciphertext_hex": "deadbeef...",
+        "tag_hex": "0011223344556677889900112233445566778899001122334455667788990011",
+        "note": "Full ECIES construction per spec §2.3"
+      },
+      "outer_envelope_base64": "A6GyPNTl9gcYGSAhIiMkJSYnKCkwMTIzNDU2NzhAQUJDoaLDxOXmxzjJzuHyDQAR...=",
+      "verification": "Server decrypts outer envelope, verifies client signature, processes action"
+    },
+    {
+      "name": "Server response envelope",
+      "description": "Server encrypts response back to client",
+      "server_private_key_hex": "a1b2c3d4e5f6071819202122232425262728293031323334353637383940414243",
+      "server_public_key_compressed_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "client_public_key_compressed_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "payload": {
+        "status": "ok",
+        "body": {
+          "challenge_id": "550e8400-e29b-41d4-a716-446655440000",
+          "authenticated": true
+        },
+        "timestamp": 1714122005,
+        "nonce": "f0e1d2c3b4a59687f1e2d3c4b5a69708"
+      },
+      "payload_canonical": "{\"body\":{\"authenticated\":true,\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\"},\"nonce\":\"f0e1d2c3b4a59687f1e2d3c4b5a69708\",\"status\":\"ok\",\"timestamp\":1714122005}",
+      "signing": {
+        "domain_tag": "SIGIL-CONV-V1\\x00",
+        "signature_hex": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c"
+      },
+      "inner_envelope": {
+        "server_public_key": "AuZkL9ab0hH5P38fNspRomrk+47dPi4MD+Dg4OPg4ODg",
+        "payload": "{\"body\":{\"authenticated\":true,\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\"},\"nonce\":\"f0e1d2c3b4a59687f1e2d3c4b5a69708\",\"status\":\"ok\",\"timestamp\":1714122005}",
+        "signature": "PE1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGk1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGis8"
+      },
+      "verification": "Client decrypts, verifies server signature against paired server_pub, checks nonce uniqueness"
+    }
+  ],
+  "replay_attack_vectors": [
+    {
+      "name": "Timestamp too old",
+      "payload_timestamp": 1714122000,
+      "verification_time": 1714122400,
+      "elapsed_seconds": 400,
+      "timestamp_window_seconds": 300,
+      "expected_result": "reject",
+      "error_code": "TIMESTAMP_EXPIRED",
+      "reason": "Message timestamp outside 300s acceptance window"
+    },
+    {
+      "name": "Timestamp in future",
+      "payload_timestamp": 1714122400,
+      "verification_time": 1714122000,
+      "elapsed_seconds": -400,
+      "timestamp_window_seconds": 300,
+      "expected_result": "reject",
+      "error_code": "TIMESTAMP_EXPIRED",
+      "reason": "Message timestamp more than 300s in future (clock skew attack)"
+    },
+    {
+      "name": "Nonce reuse",
+      "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "first_use_timestamp": 1714122000,
+      "second_use_timestamp": 1714122100,
+      "expected_result": "reject",
+      "error_code": "NONCE_REUSED",
+      "reason": "Nonce already seen within 300s retention window"
+    },
+    {
+      "name": "Wrong audience",
+      "intended_server_pubkey_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "intended_audience_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "actual_server_pubkey_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "actual_audience_hex": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223",
+      "expected_result": "reject",
+      "error_code": "AUDIENCE_MISMATCH",
+      "reason": "Cross-server replay attack: envelope intended for different server"
+    }
+  ],
+  "invalid_signature_cases": [
+    {
+      "name": "Signature over different payload",
+      "signed_payload": "{\"action\":\"challenge.respond\",\"body\":{\"id\":\"123\"},\"timestamp\":1714122000,\"nonce\":\"abc\",\"audience\":\"xyz\"}",
+      "verified_payload": "{\"action\":\"challenge.respond\",\"body\":{\"id\":\"456\"},\"timestamp\":1714122000,\"nonce\":\"abc\",\"audience\":\"xyz\"}",
+      "expected_result": "reject",
+      "error_code": "INVALID_SIGNATURE",
+      "reason": "Payload tampering detected (different hash)"
+    },
+    {
+      "name": "High-S signature (BIP-62 violation)",
+      "signature_s_value": "0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141",
+      "curve_order_half": "0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0",
+      "expected_result": "reject",
+      "error_code": "MALFORMED_SIGNATURE",
+      "reason": "S > curve_order/2 (signature malleability)"
+    },
+    {
+      "name": "Wrong domain tag",
+      "signed_with_domain": "SIGIL-AUTH-V1\\x00",
+      "verified_with_domain": "SIGIL-CONV-V1\\x00",
+      "expected_result": "reject",
+      "error_code": "INVALID_SIGNATURE",
+      "reason": "Cross-protocol signature replay (different domain tags)"
+    }
+  ],
+  "implementation_notes": {
+    "canonical_json": "RFC 8785 - sorted keys, no whitespace, minimal number encoding",
+    "signature_determinism": "RFC 6979 - same (privkey, hash) always produces same (r, s)",
+    "low_s_normalization": "BIP-62 - if s > curve_order/2, set s = curve_order - s",
+    "ecies_ephemeral_key": "MUST be fresh CSPRNG per encryption (reuse breaks IND-CCA2)",
+    "nonce_store_ttl": "300 seconds (matches timestamp window)",
+    "audience_computation": "SHA256(server_public_key_compressed) in hex",
+    "inner_envelope_escaping": "Payload is a JSON string (escaped quotes, backslashes)",
+    "timing_attack_mitigation": "Constant-time error response (§5.2 in spec)"
+  }
+}

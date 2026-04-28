@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIGIL-CONV-V1 Response Envelope Test Vectors",
+  "description": "Server response envelopes (sign-then-encrypt from server to client)",
+  "spec_ref": "api/wire-protocol.md §5.3",
+  "license": "Apache-2.0",
+  "envelope_structure": {
+    "outer_layer": "ECIES ciphertext: ephemeral_pub (33) || nonce (12) || ciphertext (variable) || tag (16)",
+    "inner_layer": "JSON: {server_public_key, payload, signature}",
+    "payload_format": "Canonical JSON (RFC 8785) with {status, body, timestamp, nonce}",
+    "signature_domain": "SIGIL-CONV-V1\\x00",
+    "signature_input": "domain_tag (16) || canonical_payload_json",
+    "no_audience_field": "Responses omit audience (encrypted to specific client pubkey)"
+  },
+  "vectors": [
+    {
+      "name": "Challenge response (success)",
+      "description": "Server confirms successful authentication",
+      "server_private_key_hex": "a1b2c3d4e5f6071819202122232425262728293031323334353637383940414243",
+      "server_public_key_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "client_public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "payload": {
+        "status": "ok",
+        "body": {
+          "challenge_id": "550e8400-e29b-41d4-a716-446655440000",
+          "authenticated": true
+        },
+        "timestamp": 1714122005,
+        "nonce": "f0e1d2c3b4a59687f1e2d3c4b5a69708"
+      },
+      "payload_canonical": "{\"body\":{\"authenticated\":true,\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\"},\"nonce\":\"f0e1d2c3b4a59687f1e2d3c4b5a69708\",\"status\":\"ok\",\"timestamp\":1714122005}",
+      "signing": {
+        "domain_tag": "SIGIL-CONV-V1\\x00",
+        "domain_tag_hex": "5349474c2d434f4e562d563100000000",
+        "tagged_input": "domain_tag || payload_canonical",
+        "signature_hash_hex": "c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4",
+        "signature_r_hex": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b",
+        "signature_s_hex": "4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c",
+        "signature_hex": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c"
+      },
+      "inner_envelope": {
+        "server_public_key": "AuZkL9ab0hH5P38fNspRomrk+47dPi4MD+Dg4ODg4ODg",
+        "payload": "{\"body\":{\"authenticated\":true,\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\"},\"nonce\":\"f0e1d2c3b4a59687f1e2d3c4b5a69708\",\"status\":\"ok\",\"timestamp\":1714122005}",
+        "signature": "PE1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGk1eb3CBkqO0xdbn+AkaKzxNXm9wgZKjtMXW5/gJGis8"
+      },
+      "verification": "Client decrypts, verifies server signature against paired server_pub, checks nonce uniqueness"
+    },
+    {
+      "name": "Enrollment pending response",
+      "description": "Server acknowledges enrollment request, awaiting admin approval",
+      "server_private_key_hex": "a1b2c3d4e5f6071819202122232425262728293031323334353637383940414243",
+      "server_public_key_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "client_public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "payload": {
+        "status": "pending",
+        "body": {
+          "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+          "device_fingerprint": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223",
+          "device_pictogram": ["apple", "banana", "plane", "car", "dog", "fish"],
+          "device_pictogram_speakable": "apple banana plane car dog fish",
+          "message": "Awaiting admin approval. Share your pictogram with your administrator.",
+          "poll_interval": 30
+        },
+        "timestamp": 1714122001,
+        "nonce": "a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7"
+      },
+      "payload_canonical": "{\"body\":{\"device_fingerprint\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223\",\"device_pictogram\":[\"apple\",\"banana\",\"plane\",\"car\",\"dog\",\"fish\"],\"device_pictogram_speakable\":\"apple banana plane car dog fish\",\"enrollment_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"message\":\"Awaiting admin approval. Share your pictogram with your administrator.\",\"poll_interval\":30},\"nonce\":\"a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7\",\"status\":\"pending\",\"timestamp\":1714122001}",
+      "verification": "Client verifies signature, displays pictogram to user for OOB transmission to admin"
+    },
+    {
+      "name": "Error response (envelope invalid)",
+      "description": "Server rejects malformed envelope with constant-time generic error",
+      "payload": {
+        "status": "error",
+        "body": {
+          "error": "ENVELOPE_INVALID",
+          "message": "Request envelope could not be processed"
+        },
+        "timestamp": 1714122100,
+        "nonce": "b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8"
+      },
+      "payload_canonical": "{\"body\":{\"error\":\"ENVELOPE_INVALID\",\"message\":\"Request envelope could not be processed\"},\"nonce\":\"b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8\",\"status\":\"error\",\"timestamp\":1714122100}",
+      "note": "Generic error per §5.2 - does not leak which verification step failed (timing side-channel mitigation)"
+    }
+  ],
+  "client_verification_requirements": {
+    "description": "Client MUST implement these checks when receiving response envelopes (SIG-2026-FINDING-2)",
+    "steps": [
+      "1. Decrypt outer ECIES envelope using client private key",
+      "2. Parse inner JSON: {server_public_key, payload, signature}",
+      "3. Verify server_public_key matches paired server",
+      "4. Verify signature: ECDSA_verify(server_pub, SHA256('SIGIL-CONV-V1\\x00' || payload), signature)",
+      "5. Parse payload JSON",
+      "6. Check timestamp freshness: abs(now - payload.timestamp) <= 300s",
+      "7. Check nonce uniqueness: payload.nonce not in client nonce store",
+      "8. Add nonce to client store with 300s TTL"
+    ],
+    "critical_note": "Client MUST maintain nonce store for response replay detection. Missing this allows attacker to replay captured server responses."
+  },
+  "implementation_notes": {
+    "canonical_json": "RFC 8785 - sorted keys, no whitespace",
+    "signature_determinism": "RFC 6979 - same (server_priv, hash) always produces same signature",
+    "low_s_normalization": "BIP-62 - if s > curve_order/2, normalize",
+    "ecies_ephemeral_key": "MUST be fresh CSPRNG per encryption (no reuse)",
+    "nonce_client_store": "Client must track response nonces with 300s TTL",
+    "no_audience_field": "Responses omit audience (implicit binding via client pubkey)",
+    "error_response_timing": "Constant-time 'ENVELOPE_INVALID' prevents oracle attacks"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "test_id": "replay-003-bloom-filter-false-positive",
+  "title": "Bloom Filter False Positive Handling",
+  "category": "replay",
+  "description": "Server gracefully handles bloom filter false positives in nonce tracking without rejecting valid requests",
+  "spec_ref": "api/wire-protocol.md §6.2 (nonce tracking - implementation notes)",
+  "license": "Apache-2.0",
+  "applies_to_storage": ["bloom_filter"],
+  "skip_for_storage": ["exact_hash_set", "redis_set", "postgresql_unique_index"],
+  "test_applicability": "OPTIONAL - only run if server uses bloom filter for nonce tracking. Implementations using exact stores (hash set, Redis SET, PostgreSQL UNIQUE constraint) can skip this test.",
+  "attack_vector": "None - validates that bloom filter false positive rate doesn't cause availability issues",
+  "test_inputs": {
+    "preconditions": "Bloom filter has 1000+ entries (warm-up phase). Test nonce N must NOT have been previously sent. Bloom filter reports false positive for N due to bit collision with prior entries. Clean bloom filter will not trigger collision - test may be skipped if warm-up is impractical.",
+    "sender_keypair": {
+      "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+    },
+    "receiver_keypair": {
+      "private_key_hex": "73798297955b40cde7649bcc2f29e4cf54a183b6613df0f231fe744d7860d74d",
+      "public_key_hex": "02b7194b3ea36ec8cc15ee16b0934f0b3ee022ddb8be468ab72db9c1bec1400d06"
+    },
+    "nonce_colliding_with_bloom": {
+      "note": "This nonce is implementation-specific - must be crafted to trigger bloom filter false positive for the server's bloom filter parameters",
+      "nonce": "5245504c4159303300000000deadc0de",
+      "crafting_procedure": "1. Query server for bloom filter parameters (m, k, n). 2. Insert nonce A into bloom filter. 3. Generate nonce B that hashes to same bit positions as nonce A. 4. Use nonce B in test.",
+      "alternative": "If bloom parameters unknown, skip test or use statistical sampling (send 10K requests with unique nonces, expect <1% false positive rate for standard bloom config)"
+    },
+    "payload": {
+      "action": "challenge.respond",
+      "body": {
+        "challenge_id": "replay-003-bloom-test",
+        "response": "c3d4e5f6a7b8c9d0"
+      },
+      "timestamp": 1714122000,
+      "nonce": "5245504c4159303300000000deadc0de",
+      "audience": "41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f"
+    }
+  },
+  "expected_outcome": {
+    "bloom_filter_reports_seen": true,
+    "exact_check_performed": true,
+    "request_accepted": true,
+    "status_code": 200,
+    "note": "Server bloom filter reports nonce as 'possibly seen' (false positive), but exact check (database lookup, secondary hash set) confirms nonce is NOT in store → request accepted"
+  },
+  "security_requirements": {
+    "two_tier_check": "If using bloom filter, server MUST perform exact secondary check on bloom positive. Bloom filter is first-pass filter only, NOT authoritative rejection.",
+    "false_positive_handling": "Bloom false positive → exact check → if not found → accept request. MUST NOT reject on bloom positive alone.",
+    "bloom_parameters": "Recommend m/n ratio ≥ 10, k = ln(2) * (m/n) ≈ 7 hash functions for 1% false positive rate. Document actual parameters.",
+    "availability_guarantee": "False positive rate MUST NOT cause >1% valid request rejection (violates availability SLO)"
+  },
+  "implementation_notes": {
+    "test_procedure": "1. Sender sends envelope with nonce N. 2. Server bloom filter reports 'possibly seen' (false positive). 3. Server performs exact check (DB query, hash set lookup). 4. Exact check returns 'not found'. 5. Server accepts request, adds nonce to both bloom + exact store.",
+    "bloom_filter_background": "Bloom filters provide space-efficient probabilistic membership test with tunable false positive rate but zero false negatives. Standard implementation: bit array + k hash functions. False positive rate = (1 - e^(-kn/m))^k where m=bits, n=elements, k=hash functions.",
+    "why_this_test_matters": "Without exact secondary check, bloom false positives cause spurious ENVELOPE_INVALID rejections. This test validates the two-tier architecture.",
+    "skip_logic": "Test harness should query server for nonce storage backend. If response is 'exact_store', skip this test. If 'bloom_filter', run test.",
+    "crafting_collisions": "Generating bloom collisions requires knowing filter parameters. If unavailable, test becomes statistical (measure false positive rate over large sample).",
+    "alternative_design": "Instead of crafting collision, test can use random sampling: send 10K envelopes with unique nonces, measure rejection rate. If >1%, bloom tuning needed."
+  }
+}

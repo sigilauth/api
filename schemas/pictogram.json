@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sigilauth.com/schemas/pictogram.json",
+  "title": "Pictogram Schema",
+  "description": "Schema for emoji pictogram derivation and representation",
+  "definitions": {
+    "Pictogram": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 5,
+      "maxItems": 5,
+      "description": "5-element array of emoji names from the canonical 64-entry list"
+    },
+    "PictogramSpeakable": {
+      "type": "string",
+      "description": "Space-separated speakable names in JSON, hyphen-separated in URLs",
+      "pattern": "^[a-z]+([ ][a-z]+){4}$"
+    },
+    "EmojiList": {
+      "description": "Canonical 64-entry emoji list for pictogram derivation",
+      "type": "array",
+      "const": [
+        "apple", "banana", "grapes", "orange", "lemon", "cherry", "strawberry", "kiwi",
+        "carrot", "corn", "broccoli", "mushroom", "pepper", "avocado", "onion", "peanut",
+        "pizza", "burger", "taco", "donut", "cookie", "cake", "cupcake", "popcorn",
+        "car", "taxi", "bus", "rocket", "plane", "helicopter", "sailboat", "bicycle",
+        "dog", "cat", "fish", "butterfly", "bee", "fox", "lion", "elephant",
+        "tree", "sunflower", "cactus", "clover", "blossom", "rainbow", "star", "moon",
+        "house", "mountain", "peak", "volcano", "island", "moai", "tent", "castle",
+        "key", "bell", "books", "guitar", "anchor", "crown", "diamond", "fire"
+      ]
+    },
+    "DerivationAlgorithm": {
+      "description": "Pictogram derivation from fingerprint",
+      "type": "object",
+      "properties": {
+        "input": {
+          "description": "fingerprint = SHA256(device_public_key), 32 bytes"
+        },
+        "extraction": {
+          "description": "Take first 4 bytes (32 bits), use 30 bits for 5 indices"
+        },
+        "indices": {
+          "description": "Each index is 6 bits (0-63), extracted as: [(bits>>24)&0x3F, (bits>>18)&0x3F, (bits>>12)&0x3F, (bits>>6)&0x3F, bits&0x3F]"
+        },
+        "output": {
+          "description": "Map each index to EmojiList[index]"
+        }
+      }
+    }
+  }
+}

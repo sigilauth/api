@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "test_id": "domain-001-auth-as-conv",
+  "title": "Domain Confusion - AUTH Domain Signature in CONV Envelope",
+  "category": "domain_confusion",
+  "description": "Server rejects envelope signed with SIGIL-AUTH-V1 domain tag when expecting SIGIL-CONV-V1",
+  "spec_ref": "api/domain-separation.md §Normative Tags + §Per-Flow Signing Inputs",
+  "license": "Apache-2.0",
+  "attack_vector": "Attacker reuses AUTH signature in CONV context to bypass signature verification or confuse protocol state machine",
+  "test_inputs": {
+    "sender_keypair": {
+      "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+    },
+    "receiver_keypair": {
+      "private_key_hex": "73798297955b40cde7649bcc2f29e4cf54a183b6613df0f231fe744d7860d74d",
+      "public_key_hex": "02b7194b3ea36ec8cc15ee16b0934f0b3ee022ddb8be468ab72db9c1bec1400d06"
+    },
+    "payload": {
+      "action": "challenge.respond",
+      "body": {
+        "challenge_id": "domain-confusion-test",
+        "response": "a1b2c3d4e5f6a7b8"
+      },
+      "timestamp": 1714122000,
+      "nonce": "444f4d41494e303100000000deadbeef",
+      "audience": "41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f"
+    },
+    "payload_canonical": "{\"action\":\"challenge.respond\",\"audience\":\"41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f\",\"body\":{\"challenge_id\":\"domain-confusion-test\",\"response\":\"a1b2c3d4e5f6a7b8\"},\"nonce\":\"444f4d41494e303100000000deadbeef\",\"timestamp\":1714122000}",
+    "wrong_domain_tag": "SIGIL-AUTH-V1\\x00",
+    "wrong_domain_tag_hex": "534947494c2d415554482d563100",
+    "wrong_domain_tag_byte_count": 14,
+    "correct_domain_tag": "SIGIL-CONV-V1\\x00",
+    "correct_domain_tag_hex": "534947494c2d434f4e562d563100",
+    "correct_domain_tag_byte_count": 14,
+    "signature_input_construction": {
+      "step1": "Canonical JSON payload (RFC 8785)",
+      "step2": "Prepend WRONG domain tag: SIGIL-AUTH-V1\\x00 (14 bytes total, no padding)",
+      "step3": "tagged_input = wrong_domain_tag (14) || payload_canonical",
+      "step4": "hash = SHA256(tagged_input)",
+      "step5": "signature = ECDSA_P256_Sign(sender_priv, hash) with RFC 6979 determinism + BIP-62 low-S",
+      "tagged_input_hex": "534947494c2d415554482d563100{payload_canonical_hex}",
+      "note": "Signature is VALID for AUTH domain (14-byte tag), but INVALID for CONV domain (different 14-byte tag)"
+    },
+    "expected_signature_hex": "66c3ad668f967b19775684847c55f634f832535e27d9d7f9f57c55f4e2cf326c74ff68651825ae5e4f17c9a1cc30aa930cb12075a43dd7b9667bd7ae126a5ff2",
+    "signature_generation_command": "sigil-device crypto-sign custom --priv-hex c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721 --domain-tag \"SIGIL-AUTH-V1\" --message-hex 7b22616374696f6e223a226368616c6c656e67652e726573706f6e64222c2261756469656e6365223a2234316534373833633336376430643435346561353533633236393061666630376262636531326366303931663235616165333466396666653331333466363466222c22626f6479223a7b226368616c6c656e67655f6964223a22646f6d61696e2d636f6e667573696f6e2d74657374222c22726573706f6e7365223a2261316232633364346535663661376238227d2c226e6f6e6365223a223434346634643431343934653330333130303030303030306465616462656566222c2274696d657374616d70223a313731343132323030307d",
+    "envelope_construction": "Sign payload with AUTH domain → encrypt with ECIES to receiver_pub → send as CONV envelope",
+    "note": "Inner envelope contains valid AUTH signature, but server expects CONV signature"
+  },
+  "expected_outcome": {
+    "accepted": false,
+    "status_code": 400,
+    "error_code": "ENVELOPE_INVALID",
+    "timing": "constant_time",
+    "note": "Server decrypts envelope, extracts signature, verifies against SIGIL-CONV-V1 domain → verification fails → rejected. MUST NOT leak 'domain mismatch' in error message (per spec §5.2 constant-time error)."
+  },
+  "security_requirements": {
+    "domain_tag_enforcement": "Server MUST verify signature against expected domain tag (SIGIL-CONV-V1 for request envelopes). Signature valid for different domain MUST be rejected.",
+    "cross_domain_attack_prevention": "Attacker cannot reuse AUTH signature in CONV context, MPA signature in AUTH context, etc. Domain separation prevents signature reuse across protocol contexts.",
+    "constant_time_rejection": "Error response MUST NOT distinguish 'wrong domain' from 'invalid signature' from 'decryption failed'. Generic ENVELOPE_INVALID only.",
+    "domain_tag_format": "Domain tag is ASCII string + single NUL terminator (natural length, no padding). SIGIL-AUTH-V1\\x00 = 14 bytes. SIGIL-CONV-V1\\x00 = 14 bytes. SIGIL-MPA-V1\\x00 = 13 bytes. SIGIL-DECRYPT-V1\\x00 = 17 bytes. Only SIGIL-PAIR-V1 is padded to 16 bytes (Argon2id salt requirement, not used for signing)."
+  },
+  "implementation_notes": {
+    "test_procedure": "1. Sender signs payload with AUTH domain tag. 2. Sender encrypts signed payload with ECIES. 3. Sender sends as CONV envelope. 4. Receiver decrypts → extracts signature → verifies against CONV domain tag → fails → rejects with ENVELOPE_INVALID.",
+    "domain_tag_list": {
+      "SIGIL-AUTH-V1\\x00": "Authentication challenge responses (14 bytes)",
+      "SIGIL-MPA-V1\\x00": "Multi-party authorization approvals (13 bytes)",
+      "SIGIL-DECRYPT-V1\\x00": "Secure decrypt envelope authorization (17 bytes)",
+      "SIGIL-CONV-V1\\x00": "Conversational protocol request/response envelopes (14 bytes)",
+      "note": "Per api/domain-separation.md §Normative Tags. Natural length with NUL terminator, no padding except SIGIL-PAIR-V1 (Argon2id only)."
+    },
+    "why_this_matters": "Without domain separation, attacker could capture AUTH signature and replay it as CONV signature (or vice versa), potentially bypassing protocol state machine checks or escalating privileges.",
+    "signature_determinism": "Signature is deterministic (RFC 6979), so test vector can include expected signature bytes for cross-impl validation.",
+    "related_attacks": "See domain-002 (MPA as CONV), domain-003 (DECRYPT as CONV), domain-004 (no tag), domain-005 (wrong padding)"
+  }
+}

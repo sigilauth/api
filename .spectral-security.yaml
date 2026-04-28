@@ -1,0 +1,282 @@
+# Sigil Auth Security Spectral Ruleset
+# Run: spectral lint api/openapi.yaml --ruleset api/.spectral-security.yaml
+
+extends: ["spectral:oas"]
+
+rules:
+  # ==========================================================================
+  # AUTHENTICATION & AUTHORIZATION
+  # ==========================================================================
+
+  sigil-auth-required-on-sensitive-endpoints:
+    description: Sensitive endpoints must require BearerAuth
+    message: "{{path}} is missing security requirement. All endpoints except /info must require authentication."
+    severity: error
+    given: "$.paths[?(!@property.match(/^\\/info$/))][*]"
+    then:
+      - field: security
+        function: truthy
+    formats: ["oas3"]
+
+  sigil-no-basic-auth:
+    description: Basic auth is forbidden
+    message: "Basic authentication is not allowed. Use BearerAuth with API keys."
+    severity: error
+    given: "$.components.securitySchemes[*]"
+    then:
+      - field: scheme
+        function: pattern
+        functionOptions:
+          notMatch: "^basic$"
+
+  sigil-no-api-key-in-query:
+    description: API keys must not be passed in query parameters
+    message: "API keys in query parameters are insecure. Use Authorization header."
+    severity: error
+    given: "$.components.securitySchemes[?(@.type == 'apiKey')]"
+    then:
+      - field: in
+        function: pattern
+        functionOptions:
+          notMatch: "^query$"
+
+  # ==========================================================================
+  # INPUT VALIDATION
+  # ==========================================================================
+
+  sigil-fingerprint-pattern:
+    description: Fingerprint fields must have 64-char hex pattern
+    message: "{{property}} should have pattern validation for 64-char hex string"
+    severity: warn
+    given: "$.components.schemas.*.properties.fingerprint"
+    then:
+      - field: pattern
+        function: truthy
+
+  sigil-uuid-format:
+    description: Challenge IDs should use UUID format
+    message: "{{property}} should specify format: uuid"
+    severity: warn
+    given: "$.components.schemas.*.properties.challenge_id"
+    then:
+      - field: format
+        function: pattern
+        functionOptions:
+          match: "^uuid$"
+
+  sigil-public-key-description:
+    description: Public key fields should document expected format
+    message: "{{property}} should have description documenting base64 compressed P-256 format"
+    severity: info
+    given: "$..properties.device_public_key"
+    then:
+      - field: description
+        function: truthy
+
+  sigil-signature-description:
+    description: Signature fields should document expected format
+    message: "{{property}} should document 64-byte r||s ECDSA format"
+    severity: info
+    given: "$..properties.signature"
+    then:
+      - field: description
+        function: truthy
+
+  # ==========================================================================
+  # RATE LIMITING
+  # ==========================================================================
+
+  sigil-rate-limit-429-response:
+    description: Authenticated endpoints should document 429 rate limit response
+    message: "{{path}} should document 429 rate limited response"
+    severity: warn
+    given: "$.paths[*][?(@.security)]"
+    then:
+      - field: responses.429
+        function: truthy
+
+  # ==========================================================================
+  # WEBHOOK SECURITY
+  # ==========================================================================
+
+  sigil-webhook-url-format:
+    description: Webhook URL should use URI format with HTTPS
+    message: "Webhook URL should specify format: uri"
+    severity: warn
+    given: "$.components.schemas.WebhookConfig.properties.url"
+    then:
+      - field: format
+        function: pattern
+        functionOptions:
+          match: "^uri$"
+
+  # ==========================================================================
+  # ERROR HANDLING
+  # ==========================================================================
+
+  sigil-error-codes-documented:
+    description: Error schema should enumerate all error codes
+    message: "Error codes should be enumerated for API consistency"
+    severity: warn
+    given: "$.components.schemas.Error.properties.error.properties.code"
+    then:
+      - field: enum
+        function: truthy
+
+  sigil-400-401-documented:
+    description: Authenticated POST endpoints should document 400 and 401 responses
+    message: "{{path}} POST should document 400 (invalid request) and 401 (unauthorized) responses"
+    severity: warn
+    given: "$.paths[*].post[?(@.security)]"
+    then:
+      - field: responses.400
+        function: truthy
+      - field: responses.401
+        function: truthy
+
+  # ==========================================================================
+  # SENSITIVE DATA PROTECTION
+  # ==========================================================================
+
+  sigil-no-secrets-in-path:
+    description: Secrets should not appear in URL paths
+    message: "Path {{path}} may contain sensitive data. Use request body instead."
+    severity: error
+    given: "$.paths"
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "(api_key|secret|password|token|mnemonic)"
+
+  sigil-sensitive-fields-writeonly:
+    description: Secret fields should be writeOnly
+    message: "{{property}} contains sensitive data and should be writeOnly"
+    severity: warn
+    given: "$..properties.secret"
+    then:
+      - field: writeOnly
+        function: truthy
+
+  # ==========================================================================
+  # TRANSPORT SECURITY
+  # ==========================================================================
+
+  sigil-https-servers:
+    description: All servers must use HTTPS
+    message: "Server URL must use HTTPS"
+    severity: error
+    given: "$.servers[*].url"
+    then:
+      function: pattern
+      functionOptions:
+        match: "^https://"
+
+  # ==========================================================================
+  # TIMING ATTACK PREVENTION
+  # ==========================================================================
+
+  sigil-timestamp-required:
+    description: Signed responses must include timestamp
+    message: "Signed operations should include timestamp to prevent replay attacks"
+    severity: info
+    given: "$..required[?(@ == 'signature')]"
+    then:
+      function: truthy
+      # Note: This is informational - actual check requires the schema to have timestamp
+
+  # ==========================================================================
+  # MPA SECURITY
+  # ==========================================================================
+
+  sigil-mpa-groups-minimum:
+    description: MPA groups array should have minimum 1 item
+    message: "MPA groups must have at least 1 group"
+    severity: warn
+    given: "$.components.schemas.MPARequest.properties.groups"
+    then:
+      - field: minItems
+        function: schema
+        functionOptions:
+          schema:
+            minimum: 1
+
+  sigil-mpa-required-minimum:
+    description: MPA required field should have minimum 1
+    message: "MPA required approvals must be at least 1"
+    severity: warn
+    given: "$.components.schemas.MPARequest.properties.required"
+    then:
+      - field: minimum
+        function: schema
+        functionOptions:
+          schema:
+            minimum: 1
+
+  sigil-mpa-expires-bounded:
+    description: MPA expiration should be bounded
+    message: "MPA expiration should have min/max bounds to prevent abuse"
+    severity: warn
+    given: "$.components.schemas.MPARequest.properties.expires_in_seconds"
+    then:
+      - field: minimum
+        function: truthy
+      - field: maximum
+        function: truthy
+
+  # ==========================================================================
+  # PICTOGRAM SECURITY (D8/D10)
+  # ==========================================================================
+
+  sigil-pictogram-array-size:
+    description: Pictogram arrays must be exactly 5 items
+    message: "Pictogram must be exactly 5 items (per knox-threat-model.md)"
+    severity: warn
+    given: "$..properties.pictogram[?(@.type == 'array')]"
+    then:
+      - field: minItems
+        function: schema
+        functionOptions:
+          schema:
+            const: 5
+      - field: maxItems
+        function: schema
+        functionOptions:
+          schema:
+            const: 5
+
+  sigil-pictogram-speakable-present:
+    description: Pictogram responses should include speakable version
+    message: "Responses with pictogram should include pictogram_speakable (D10)"
+    severity: info
+    given: "$..required[?(@ == 'pictogram')]"
+    then:
+      function: truthy
+      # Informational: schema should also require pictogram_speakable
+
+  # ==========================================================================
+  # STATELESS VERIFICATION
+  # ==========================================================================
+
+  sigil-no-session-cookie:
+    description: Sigil is stateless - no session cookies
+    message: "Session cookies violate stateless design. Use Bearer tokens."
+    severity: error
+    given: "$.components.securitySchemes[*]"
+    then:
+      - field: type
+        function: pattern
+        functionOptions:
+          notMatch: "^(apiKey|oauth2)$.*cookie"
+
+  # ==========================================================================
+  # RESPONSE SECURITY
+  # ==========================================================================
+
+  sigil-decrypt-status-plaintext-warning:
+    description: Decrypt status endpoint returns plaintext - document risk
+    message: "DecryptStatus includes plaintext field - ensure one-time retrieval is implemented"
+    severity: info
+    given: "$.components.schemas.DecryptStatus.properties.plaintext"
+    then:
+      - field: description
+        function: truthy

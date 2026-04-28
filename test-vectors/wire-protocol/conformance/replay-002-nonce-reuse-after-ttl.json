@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "test_id": "replay-002-nonce-reuse-after-ttl",
+  "title": "Nonce Reuse After TTL Expiry - Both Requests Accepted",
+  "category": "replay",
+  "description": "Server accepts envelope with same nonce sent after 300s TTL window expires",
+  "spec_ref": "api/wire-protocol.md §6.2 (nonce tracking TTL)",
+  "license": "Apache-2.0",
+  "attack_vector": "None - this validates correct TTL expiry behavior, not an attack",
+  "test_inputs": {
+    "sender_keypair": {
+      "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+    },
+    "receiver_keypair": {
+      "private_key_hex": "73798297955b40cde7649bcc2f29e4cf54a183b6613df0f231fe744d7860d74d",
+      "public_key_hex": "02b7194b3ea36ec8cc15ee16b0934f0b3ee022ddb8be468ab72db9c1bec1400d06"
+    },
+    "payload_first": {
+      "action": "challenge.respond",
+      "body": {
+        "challenge_id": "replay-002-first-request",
+        "response": "a1b2c3d4e5f6a7b8"
+      },
+      "timestamp": 1714122000,
+      "nonce": "5245504c4159303200000000cafebabe",
+      "audience": "41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f"
+    },
+    "payload_second": {
+      "action": "challenge.respond",
+      "body": {
+        "challenge_id": "replay-002-second-request",
+        "response": "b2c3d4e5f6a7b8c9"
+      },
+      "timestamp": 1714122601,
+      "nonce": "5245504c4159303200000000cafebabe",
+      "audience": "41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f",
+      "note": "Same nonce as first request, but timestamp 601 seconds later (outside 300s window)"
+    },
+    "delay_between_sends_seconds": 601,
+    "test_mode": "fast",
+    "fast_mode_implementation": "Test harness MUST mock server time to advance from T to T+601s AND clear nonce store, OR substitute timestamps relative to test execution time (e.g., payload_first.timestamp = now(), payload_second.timestamp = now()+601). Fixed timestamps will fail timestamp window check if test runs outside 2026-04-26."
+  },
+  "expected_outcome": {
+    "first_request": {
+      "accepted": true,
+      "status_code": 200,
+      "decrypts": true,
+      "signature_verifies": true,
+      "nonce_stored": true,
+      "nonce_ttl_seconds": 300,
+      "note": "First request succeeds, nonce stored with 300s TTL"
+    },
+    "second_request": {
+      "accepted": true,
+      "status_code": 200,
+      "decrypts": true,
+      "signature_verifies": true,
+      "nonce_stored": true,
+      "note": "Second request succeeds because first nonce expired from store (>300s elapsed). Same nonce can be reused after TTL."
+    }
+  },
+  "security_requirements": {
+    "nonce_ttl": "Server MUST NOT retain nonces indefinitely. Spec §6.2 mandates minimum 300s TTL, but nonces MUST expire to avoid unbounded storage growth.",
+    "ttl_precision": "TTL can be implementation-dependent (Redis EXPIRE, PostgreSQL DELETE WHERE created_at < NOW() - INTERVAL '5 minutes', in-memory eviction). Precision within ±30s acceptable.",
+    "nonce_format": "16-byte nonce (32 hex chars), client-generated CSPRNG",
+    "timestamp_validation": "Both requests must pass timestamp window check independently (timestamps 601s apart, both within ±300s of server time)",
+    "storage_backends": "In-memory (with eviction), Redis (EXPIRE), PostgreSQL (TTL trigger), any backend supporting expiry"
+  },
+  "implementation_notes": {
+    "test_procedure_fast_mode": "1. Sender encrypts envelope #1 with nonce N. 2. Receiver processes, stores nonce N with 300s TTL. 3. Test harness clears nonce store OR advances mock time 601s. 4. Sender encrypts envelope #2 with same nonce N (different body, later timestamp). 5. Receiver processes, sees nonce N not in store (expired), accepts request.",
+    "test_procedure_real_time": "Alternative: actually wait 601 seconds between sends. Mark as long-running test.",
+    "nonce_collision_after_expiry": "Spec allows nonce reuse after TTL expiry. This is safe because timestamp validation provides replay protection even if nonce expires early.",
+    "cleanup": "No special cleanup required if fast mode is used. Real-time mode requires 10+ minute test execution.",
+    "failure_modes": "If second request is rejected, implementation is retaining nonces beyond spec-mandated TTL (unbounded storage growth risk)."
+  }
+}

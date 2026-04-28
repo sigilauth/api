@@ -1,0 +1,1277 @@
+# Sigil Auth API Specification
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Sigil Auth Contributors
+
+openapi: 3.1.0
+info:
+  title: Sigil Auth API
+  version: 1.0.0
+  description: |
+    PKI-based strong authentication API. Hardware-backed keys, mutual cryptographic
+    signing, push authentication, multi-party authorization.
+
+    **Architecture:** Sigil service is stateless. No database. Challenge sessions are
+    ephemeral (5-min TTL). Device self-authenticates by providing public_key + signature.
+
+    **Authentication:** Bearer API key for integrator endpoints. Device endpoints use
+    signature-based self-authentication.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+  contact:
+    name: Sigil Auth
+    url: https://sigilauth.com
+
+servers:
+  - url: https://sigil.example.com
+    description: Sigil Auth Service
+  - url: https://relay.sigilauth.com
+    description: Push Relay Service
+
+tags:
+  - name: Info
+    description: Service information (no auth required)
+  - name: Challenge
+    description: Authentication challenge endpoints
+  - name: MPA
+    description: Multi-party authorization
+  - name: Decrypt
+    description: Secure decrypt operations
+  - name: Webhooks
+    description: Webhook configuration
+  - name: Relay
+    description: Push relay endpoints
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [Info]
+      summary: Health check endpoint
+      description: Returns server health status. No authentication required.
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - version
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  version:
+                    type: string
+              example:
+                status: "ok"
+                version: "0.1.0"
+
+  /info:
+    get:
+      operationId: getInfo
+      tags: [Info]
+      summary: Get server information
+      description: Returns server public key, pictogram, and feature flags. No authentication required.
+      responses:
+        '200':
+          description: Server information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerInfo'
+              example:
+                server_id: "sigil-prod-001"
+                server_public_key: "Ag8xYzI3ZWRkNDUzYmNlYzVmMTJjNmI5MzA4OGY0..."
+                server_pictogram: ["lock", "shield", "key", "oldkey", "lightning"]
+                server_pictogram_speakable: "lock shield key oldkey lightning"
+                version: "0.1.0"
+                mode: "operational"
+                features:
+                  mpa: true
+                  secure_decrypt: true
+                  mnemonic_generation: true
+                  webhooks: true
+
+  /challenge:
+    post:
+      operationId: createChallenge
+      tags: [Challenge]
+      summary: Create authentication challenge
+      description: |
+        Creates a challenge for a device. Push notification sent via relay.
+        Challenge payload is plaintext over TLS (D2).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChallengeRequest'
+            example:
+              fingerprint: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+              device_public_key: "Ag8xYzI3ZWRkNDUzYmNlYzVmMTJjNmI5MzA4OGY0..."
+              action:
+                type: "step_up"
+                description: "Add WebAuthn key"
+                params:
+                  key_name: "Sarah's YubiKey"
+      responses:
+        '201':
+          description: Challenge created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChallengeCreated'
+              example:
+                challenge_id: "550e8400-e29b-41d4-a716-446655440000"
+                challenge_bytes: "4J+PiOKAjfCfkqwiDQricIDwn5SrIg0K4rCA8J+Ui..."
+                server_signature: "MEUCIQDfz8K7rN2q3Xy..."
+                pictogram: ["apple", "banana", "plane", "car", "dog"]
+                pictogram_speakable: "apple banana plane car dog"
+                expires_at: "2026-04-23T10:05:00Z"
+                respond_to: "/respond"
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                fingerprint_mismatch:
+                  value:
+                    error: "FINGERPRINT_MISMATCH"
+                    message: "Device public key does not match fingerprint"
+                invalid_format:
+                  value:
+                    error: "INVALID_PUBLIC_KEY"
+                    message: "Invalid device public key format"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /respond:
+    post:
+      operationId: respondChallenge
+      tags: [Challenge]
+      summary: Submit challenge response
+      description: |
+        Device submits signed challenge response. Server verifies:
+        1. Challenge exists and hasn't expired
+        2. Fingerprint matches the device public key from challenge creation
+        3. Signature verifies against device public key and challenge_bytes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChallengeResponse'
+            example:
+              challenge_id: "550e8400-e29b-41d4-a716-446655440000"
+              fingerprint: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+              signature: "MEUCIQDfz8K7rN..."
+      responses:
+        '200':
+          description: Response verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChallengeVerified'
+              example:
+                status: "verified"
+                message: "Authentication successful"
+        '400':
+          description: Invalid signature or fingerprint mismatch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid_signature:
+                  value:
+                    error: "INVALID_SIGNATURE"
+                    message: "The signature could not be verified"
+                fingerprint_mismatch:
+                  value:
+                    error: "FINGERPRINT_MISMATCH"
+                    message: "Device public key does not match the expected fingerprint"
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: "CHALLENGE_NOT_FOUND"
+                message: "Challenge not found or expired"
+        '409':
+          description: Challenge already used
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: "CHALLENGE_ALREADY_USED"
+                message: "Challenge has already been responded to"
+        '410':
+          description: Challenge expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: "CHALLENGE_EXPIRED"
+                message: "Challenge expired at 2026-04-23T10:05:00Z"
+
+  /v1/auth/challenge/{id}/status:
+    get:
+      operationId: getChallengeStatus
+      tags: [Challenge]
+      summary: Poll challenge status
+      description: Alternative to webhook for checking challenge completion.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Challenge status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChallengeStatus'
+              examples:
+                pending:
+                  value:
+                    challenge_id: "550e8400-e29b-41d4-a716-446655440000"
+                    status: "pending"
+                verified:
+                  value:
+                    challenge_id: "550e8400-e29b-41d4-a716-446655440000"
+                    status: "verified"
+                    fingerprint: "a1b2c3d4..."
+                    pictogram: ["apple", "banana", "plane", "car", "dog"]
+                    pictogram_speakable: "apple banana plane car dog"
+                    decision: "approved"
+                    verified_at: "2026-04-23T10:02:30Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Challenge not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /mpa/request:
+    post:
+      operationId: createMPARequest
+      tags: [MPA]
+      summary: Create multi-party authorization request
+      description: |
+        Creates MPA request with group-based quorum. Each group represents one person.
+        MPA notifications use ECIES encryption because action params may be sensitive.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MPARequest'
+            example:
+              request_id: "mpa_xyz789"
+              action:
+                type: "engine:cold-boot"
+                description: "Cold boot engine ENG-001"
+                params:
+                  engine_id: "eng_001"
+              required: 2
+              groups:
+                - members:
+                    - fingerprint: "a1b2c3d4..."
+                      device_public_key: "Ag8xYzI3ZWRkNDUzYmNl..."
+                    - fingerprint: "b2c3d4e5..."
+                      device_public_key: "AhJkbG1hb3B3eHl6..."
+                - members:
+                    - fingerprint: "c3d4e5f6..."
+                      device_public_key: "AzRlZmc2aGlqa2xtbm8..."
+              reject_policy: "continue"
+              expires_in_seconds: 300
+      responses:
+        '201':
+          description: MPA request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MPACreated'
+              example:
+                request_id: "mpa_xyz789"
+                status: "pending"
+                groups_required: 2
+                groups_total: 2
+                challenges_sent: 3
+                expires_at: "2026-04-23T10:10:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /mpa/respond:
+    post:
+      operationId: respondMPA
+      tags: [MPA]
+      summary: Submit MPA approval/rejection
+      description: Device submits decision with self-authentication.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MPAResponse'
+            example:
+              request_id: "mpa_xyz789"
+              device_public_key: "Ag8xYzI3ZWRkNDUzYmNl..."
+              decision: "approved"
+              signature: "MEUCIQDfz8K7rN..."
+              timestamp: "2026-04-23T10:03:00Z"
+      responses:
+        '200':
+          description: Response recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MPAResponseResult'
+              examples:
+                recorded:
+                  value:
+                    status: "recorded"
+                    group_satisfied: true
+                    groups_satisfied: 1
+                    groups_required: 2
+                    fingerprint: "a1b2c3d4..."
+                    pictogram: ["apple", "banana", "plane", "car", "dog"]
+                approved:
+                  value:
+                    status: "approved"
+                    quorum_reached: true
+                    groups_satisfied: 2
+                    groups_required: 2
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: MPA request not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /mpa/status/{request_id}:
+    get:
+      operationId: getMPAStatus
+      tags: [MPA]
+      summary: Poll MPA status
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: MPA status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MPAStatus'
+              example:
+                request_id: "mpa_xyz789"
+                status: "pending"
+                groups_satisfied: [0]
+                groups_required: 2
+                groups_total: 2
+                expires_at: "2026-04-23T10:10:00Z"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: MPA request not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/secure/decrypt:
+    post:
+      operationId: requestDecrypt
+      tags: [Decrypt]
+      summary: Request secure decryption
+      description: |
+        Request decryption of data encrypted to device's public key.
+        Uses ECIES for the notification payload.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecryptRequest'
+            example:
+              fingerprint: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+              device_public_key: "Ag8xYzI3ZWRkNDUzYmNl..."
+              integrator_encrypted_payload: "AhJkbG1hb3B3eHl6..."
+              action:
+                type: "decrypt"
+                description: "Decrypt cold boot shard"
+                params:
+                  engine_id: "eng_001"
+      responses:
+        '201':
+          description: Decrypt request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecryptCreated'
+              example:
+                request_id: "dec_abc123"
+                fingerprint: "a1b2c3d4..."
+                expires_at: "2026-04-23T10:05:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/secure/decrypt/respond:
+    post:
+      operationId: respondDecrypt
+      tags: [Decrypt]
+      summary: Submit decrypted payload
+      description: Device returns transport-encrypted plaintext.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecryptResponse'
+      responses:
+        '200':
+          description: Decryption complete
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecryptResult'
+              example:
+                status: "decrypted"
+                fingerprint: "a1b2c3d4..."
+                pictogram: ["apple", "banana", "plane", "car", "dog"]
+                plaintext: "SGVsbG8gV29ybGQ="
+                decrypted_at: "2026-04-23T10:02:30Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Request not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Request expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/secure/decrypt/{id}/status:
+    get:
+      operationId: getDecryptStatus
+      tags: [Decrypt]
+      summary: Poll decrypt status
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Decrypt status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecryptStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Request not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/config/webhooks:
+    post:
+      operationId: configureWebhook
+      tags: [Webhooks]
+      summary: Register webhook URL
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookConfig'
+            example:
+              url: "https://your-app.example.com/auth/callback"
+              events:
+                - "challenge.verified"
+                - "challenge.rejected"
+                - "challenge.expired"
+                - "mpa.approved"
+                - "mpa.rejected"
+                - "mpa.timeout"
+              secret: "whsec_abc123..."
+      responses:
+        '201':
+          description: Webhook configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /devices/register:
+    post:
+      operationId: registerDevice
+      tags: [Relay]
+      summary: Register device push token
+      description: Device registers with relay. Relay computes fingerprint from public key.
+      servers:
+        - url: https://relay.sigilauth.com
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceRegister'
+            example:
+              device_public_key: "Ag8xYzI3ZWRkNDUzYmNl..."
+              push_token: "dGhpcyBpcyBhIHB1c2ggdG9rZW4..."
+              push_platform: "apns"
+      responses:
+        '201':
+          description: Device registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceRegistered'
+              example:
+                fingerprint: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+                pictogram: ["apple", "banana", "plane", "car", "dog"]
+                pictogram_speakable: "apple banana plane car dog"
+                registered_at: "2026-04-23T10:00:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /push:
+    post:
+      operationId: pushToDevice
+      tags: [Relay]
+      summary: Push challenge to device
+      description: Service pushes by fingerprint. Relay delivers via APNs/FCM.
+      servers:
+        - url: https://relay.sigilauth.com
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushRequest'
+      responses:
+        '200':
+          description: Push delivered or queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushResult'
+              example:
+                status: "delivered"
+                push_id: "push_abc123"
+                delivered_at: "2026-04-23T10:01:00Z"
+        '404':
+          description: Fingerprint not registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: APNs/FCM unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /ws:
+    get:
+      operationId: connectWebSocket
+      tags: [Relay]
+      summary: WebSocket connection for desktop devices
+      description: |
+        **WebSocket endpoint for Linux/Windows desktop devices.**
+
+        Upgrade HTTP connection to WebSocket (WSS only). Used by desktop devices to receive
+        challenge notifications without APNs/FCM overhead.
+
+        **Connection URL:** `wss://relay.sigilauth.com/ws` (or your self-hosted relay)
+
+        **Auth handshake (after upgrade):**
+        1. Relay → Device: `{"type":"auth_challenge","challenge":"base64(32-bytes)","expires_at":"ISO8601"}`
+        2. Device → Relay: `{"type":"auth_response","device_public_key":"base64(33-bytes)","signature":"base64(64-bytes)","timestamp":"ISO8601"}`
+        3. Relay → Device: `{"type":"auth_success","fingerprint":"hex(sha256)"}`
+
+        **After authentication:**
+        - Relay sends `challenge_notification` messages (same format as push payloads)
+        - Heartbeat: ping/pong every 30 seconds
+        - Timeout: 90 seconds of silence
+
+        **Note:** OpenAPI 3.1 does not fully support WebSocket specification. This endpoint
+        returns HTTP 101 Switching Protocols on successful upgrade. Refer to protocol-spec.md §9.3
+        for complete WebSocket message schemas.
+      servers:
+        - url: wss://relay.sigilauth.com
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket upgrade successful)
+        '400':
+          description: Bad Request (invalid upgrade request)
+        '426':
+          description: Upgrade Required (missing Upgrade header)
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        API key in format `sgk_live_<64-hex>` or `sgk_test_<64-hex>`.
+        Pass as `Authorization: Bearer sgk_live_...`
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "UNAUTHORIZED"
+            message: "Missing or invalid API key"
+    BadRequest:
+      description: Invalid request format
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "RATE_LIMITED"
+            message: "Rate limit exceeded. Retry after 60 seconds."
+
+  schemas:
+    ServerInfo:
+      type: object
+      required:
+        - server_id
+        - server_public_key
+        - server_pictogram
+        - server_pictogram_speakable
+        - version
+        - mode
+      properties:
+        server_id:
+          type: string
+        server_public_key:
+          type: string
+          description: Base64-encoded compressed P-256 public key (33 bytes)
+        server_pictogram:
+          type: array
+          items:
+            type: string
+          minItems: 5
+          maxItems: 5
+        server_pictogram_speakable:
+          type: string
+          description: Space-separated speakable names (JSON), hyphen-separated in URLs
+        version:
+          type: string
+        mode:
+          type: string
+          enum: [init, operational]
+        relay_url:
+          type: string
+          format: uri
+        features:
+          type: object
+          properties:
+            mpa:
+              type: boolean
+            secure_decrypt:
+              type: boolean
+            mnemonic_generation:
+              type: boolean
+            webhooks:
+              type: boolean
+
+    Action:
+      type: object
+      required:
+        - type
+        - description
+      properties:
+        type:
+          type: string
+          description: Machine-readable action type
+        description:
+          type: string
+          description: Human-readable description displayed to user
+        params:
+          type: object
+          additionalProperties: true
+
+    ChallengeRequest:
+      type: object
+      required:
+        - fingerprint
+        - device_public_key
+        - action
+      properties:
+        fingerprint:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: SHA256 of device public key, hex-encoded
+        device_public_key:
+          type: string
+          description: Base64-encoded compressed P-256 public key (33 bytes)
+        action:
+          $ref: '#/components/schemas/Action'
+
+    ChallengeCreated:
+      type: object
+      required:
+        - challenge_id
+        - challenge_bytes
+        - server_signature
+        - pictogram
+        - pictogram_speakable
+        - expires_at
+        - respond_to
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+          description: Unique identifier for this challenge
+        challenge_bytes:
+          type: string
+          description: Base64-encoded random challenge (32 bytes) to be signed by device
+        server_signature:
+          type: string
+          description: Base64-encoded ECDSA signature (64 bytes) proving challenge authenticity
+        pictogram:
+          type: array
+          items:
+            type: string
+          minItems: 5
+          maxItems: 5
+          description: 5 pictogram words derived from challenge for visual verification
+        pictogram_speakable:
+          type: string
+          description: Space-separated pictogram words for accessibility
+        expires_at:
+          type: string
+          format: date-time
+          description: Challenge expiry timestamp (RFC3339)
+        respond_to:
+          type: string
+          description: Endpoint path where response should be submitted (always "/respond")
+
+    ChallengeResponse:
+      type: object
+      required:
+        - challenge_id
+        - fingerprint
+        - signature
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+          description: Challenge ID from the ChallengeCreated response
+        fingerprint:
+          type: string
+          pattern: "^[a-f0-9]{64}$"
+          description: SHA256 of device public key, hex-encoded (64 chars)
+        signature:
+          type: string
+          description: Base64-encoded ECDSA signature (64 bytes) of challenge_bytes
+
+    ChallengeVerified:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [verified]
+          description: Always "verified" on successful response
+        message:
+          type: string
+          description: Human-readable success message
+
+    ChallengeStatus:
+      type: object
+      required:
+        - challenge_id
+        - status
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, verified, rejected, expired]
+        fingerprint:
+          type: string
+        pictogram:
+          type: array
+          items:
+            type: string
+        pictogram_speakable:
+          type: string
+        decision:
+          type: string
+          enum: [approved, rejected]
+        verified_at:
+          type: string
+          format: date-time
+
+    MPAGroupMember:
+      type: object
+      required:
+        - fingerprint
+        - device_public_key
+      properties:
+        fingerprint:
+          type: string
+        device_public_key:
+          type: string
+
+    MPAGroup:
+      type: object
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/MPAGroupMember'
+          minItems: 1
+
+    MPARequest:
+      type: object
+      required:
+        - request_id
+        - action
+        - required
+        - groups
+      properties:
+        request_id:
+          type: string
+        action:
+          $ref: '#/components/schemas/Action'
+        required:
+          type: integer
+          minimum: 1
+          description: Number of groups that must approve
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/MPAGroup'
+          minItems: 1
+        reject_policy:
+          type: string
+          enum: [continue, reject_on_first]
+          default: continue
+        expires_in_seconds:
+          type: integer
+          minimum: 60
+          maximum: 900
+          default: 300
+
+    MPACreated:
+      type: object
+      required:
+        - request_id
+        - status
+        - groups_required
+        - groups_total
+        - expires_at
+      properties:
+        request_id:
+          type: string
+        status:
+          type: string
+          enum: [pending]
+        groups_required:
+          type: integer
+        groups_total:
+          type: integer
+        challenges_sent:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+
+    MPAResponse:
+      type: object
+      required:
+        - request_id
+        - device_public_key
+        - decision
+        - signature
+        - timestamp
+      properties:
+        request_id:
+          type: string
+        device_public_key:
+          type: string
+        decision:
+          type: string
+          enum: [approved, rejected]
+        signature:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    MPAResponseResult:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [recorded, approved, rejected, already_satisfied]
+        group_satisfied:
+          type: boolean
+        groups_satisfied:
+          type: integer
+        groups_required:
+          type: integer
+        fingerprint:
+          type: string
+        pictogram:
+          type: array
+          items:
+            type: string
+        quorum_reached:
+          type: boolean
+
+    MPAStatus:
+      type: object
+      required:
+        - request_id
+        - status
+        - groups_required
+        - groups_total
+      properties:
+        request_id:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected, timeout]
+        groups_satisfied:
+          type: array
+          items:
+            type: integer
+        groups_required:
+          type: integer
+        groups_total:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+
+    DecryptRequest:
+      type: object
+      required:
+        - fingerprint
+        - device_public_key
+        - integrator_encrypted_payload
+        - action
+      properties:
+        fingerprint:
+          type: string
+        device_public_key:
+          type: string
+        integrator_encrypted_payload:
+          type: string
+          description: Base64-encoded ECIES ciphertext (ephemeral_pk || nonce || ciphertext || tag)
+        action:
+          $ref: '#/components/schemas/Action'
+
+    DecryptCreated:
+      type: object
+      required:
+        - request_id
+        - fingerprint
+        - expires_at
+      properties:
+        request_id:
+          type: string
+        fingerprint:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    DecryptResponse:
+      type: object
+      required:
+        - request_id
+        - device_public_key
+        - encrypted_plaintext
+        - signature
+        - timestamp
+      properties:
+        request_id:
+          type: string
+        device_public_key:
+          type: string
+        encrypted_plaintext:
+          type: string
+          description: Transport-encrypted result
+        signature:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+    DecryptResult:
+      type: object
+      required:
+        - status
+        - fingerprint
+        - plaintext
+        - decrypted_at
+      properties:
+        status:
+          type: string
+          enum: [decrypted]
+        fingerprint:
+          type: string
+        pictogram:
+          type: array
+          items:
+            type: string
+        plaintext:
+          type: string
+          description: Base64-encoded decrypted data
+        decrypted_at:
+          type: string
+          format: date-time
+
+    DecryptStatus:
+      type: object
+      required:
+        - request_id
+        - status
+      properties:
+        request_id:
+          type: string
+        status:
+          type: string
+          enum: [pending, decrypted, rejected, expired]
+        fingerprint:
+          type: string
+        pictogram:
+          type: array
+          items:
+            type: string
+        pictogram_speakable:
+          type: string
+        plaintext:
+          type: string
+        decrypted_at:
+          type: string
+          format: date-time
+
+    WebhookConfig:
+      type: object
+      required:
+        - url
+        - events
+      properties:
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+              - challenge.verified
+              - challenge.rejected
+              - challenge.expired
+              - decrypt.completed
+              - decrypt.rejected
+              - decrypt.expired
+              - mpa.approved
+              - mpa.rejected
+              - mpa.timeout
+        secret:
+          type: string
+          description: HMAC secret for signature verification
+
+    WebhookCreated:
+      type: object
+      required:
+        - webhook_id
+        - url
+        - events
+        - created_at
+      properties:
+        webhook_id:
+          type: string
+        url:
+          type: string
+        events:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+
+    DeviceRegister:
+      type: object
+      required:
+        - device_public_key
+        - push_token
+        - push_platform
+      properties:
+        device_public_key:
+          type: string
+        push_token:
+          type: string
+        push_platform:
+          type: string
+          enum: [apns, fcm]
+
+    DeviceRegistered:
+      type: object
+      required:
+        - fingerprint
+        - pictogram
+        - pictogram_speakable
+        - registered_at
+      properties:
+        fingerprint:
+          type: string
+        pictogram:
+          type: array
+          items:
+            type: string
+        pictogram_speakable:
+          type: string
+        registered_at:
+          type: string
+          format: date-time
+
+    PushRequest:
+      type: object
+      required:
+        - server_id
+        - fingerprint
+        - payload
+        - timestamp
+        - request_signature
+      properties:
+        server_id:
+          type: string
+        fingerprint:
+          type: string
+        payload:
+          type: object
+          description: Challenge notification payload
+        timestamp:
+          type: string
+          format: date-time
+        request_signature:
+          type: string
+          description: ECDSA signature over request
+
+    PushResult:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [delivered, queued, failed]
+        push_id:
+          type: string
+        delivered_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          description: Machine-readable error code
+          enum:
+            - INVALID_SIGNATURE
+            - INVALID_PUBLIC_KEY
+            - INVALID_REQUEST
+            - INVALID_FINGERPRINT
+            - INVALID_CIPHERTEXT
+            - INVALID_SALT
+            - CHALLENGE_NOT_FOUND
+            - CHALLENGE_EXPIRED
+            - CHALLENGE_ALREADY_USED
+            - CHALLENGE_CREATION_FAILED
+            - FINGERPRINT_MISMATCH
+            - DECRYPTION_FAILED
+            - SIGNATURE_INVALID
+            - INTERNAL_ERROR
+            - UNAUTHORIZED
+            - RATE_LIMITED
+        message:
+          type: string
+          description: Human-readable error message

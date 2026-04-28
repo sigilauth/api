@@ -1,0 +1,553 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIGIL-CONV-V1 Cross-Implementation Interoperability Matrix",
+  "description": "Validates envelope encryption/decryption interop across all platform implementations",
+  "spec_ref": "api/wire-protocol.md §5",
+  "license": "Apache-2.0",
+  "purpose": "Catches canonical JSON mismatches (P2), double-hash bugs (P13), HKDF mismatches (P16) via encrypt-decrypt round-trip testing",
+  "implementations": {
+    "server": "Go (server/)",
+    "cli": "Go (cli-device/)",
+    "ios": "Swift (app/ios/) [PENDING - impl not ready]",
+    "android": "Kotlin (app/android/) [PENDING - impl not ready]",
+    "macos": "Swift (desktop/macos/)",
+    "windows": "C# (desktop/windows/)",
+    "linux": "Rust (desktop/linux/)"
+  },
+  "implementation_status_note": "Tests involving iOS or Android implementations should be skipped by test runners until those implementations are complete. Test harness should check for runner binary existence before attempting to run test.",
+  "test_methodology": "For each (sender, receiver) pair: sender encrypts known plaintext → receiver decrypts → assert plaintext matches exactly",
+  "shared_test_inputs": {
+    "sender_keypair": {
+      "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+      "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+    },
+    "receiver_keypair": {
+      "private_key_hex": "73798297955b40cde7649bcc2f29e4cf54a183b6613df0f231fe744d7860d74d",
+      "public_key_hex": "02b7194b3ea36ec8cc15ee16b0934f0b3ee022ddb8be468ab72db9c1bec1400d06"
+    },
+    "test_payload": {
+      "action": "challenge.respond",
+      "body": {
+        "challenge_id": "550e8400-e29b-41d4-a716-446655440000",
+        "response": "a1b2c3d4e5f6a7b8"
+      },
+      "timestamp": 1714122000,
+      "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "audience": "41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f"
+    },
+    "test_payload_canonical": "{\"action\":\"challenge.respond\",\"audience\":\"41e4783c367d0d454ea553c2690aff07bbce12cf091f25aae34f9ffe3134f64f\",\"body\":{\"challenge_id\":\"550e8400-e29b-41d4-a716-446655440000\",\"response\":\"a1b2c3d4e5f6a7b8\"},\"nonce\":\"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6\",\"timestamp\":1714122000}"
+  },
+  "tests": [
+    {
+      "test_id": "interop-001-server-to-cli",
+      "category": "interop",
+      "description": "Server encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-002-server-to-ios",
+      "category": "interop",
+      "description": "Server encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-003-server-to-android",
+      "category": "interop",
+      "description": "Server encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-004-server-to-macos",
+      "category": "interop",
+      "description": "Server encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-005-server-to-windows",
+      "category": "interop",
+      "description": "Server encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-006-server-to-linux",
+      "category": "interop",
+      "description": "Server encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "server",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-007-cli-to-server",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → server decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-008-cli-to-ios",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-009-cli-to-android",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-010-cli-to-macos",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-011-cli-to-windows",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-012-cli-to-linux",
+      "category": "interop",
+      "description": "cli-device encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "cli",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-013-ios-to-server",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → server decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-014-ios-to-cli",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-015-ios-to-android",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-016-ios-to-macos",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-017-ios-to-windows",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-018-ios-to-linux",
+      "category": "interop",
+      "description": "iOS app encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "ios",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-019-android-to-server",
+      "category": "interop",
+      "description": "Android app encrypts envelope → server decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-020-android-to-cli",
+      "category": "interop",
+      "description": "Android app encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-021-android-to-ios",
+      "category": "interop",
+      "description": "Android app encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-022-android-to-macos",
+      "category": "interop",
+      "description": "Android app encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-023-android-to-windows",
+      "category": "interop",
+      "description": "Android app encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-024-android-to-linux",
+      "category": "interop",
+      "description": "Android app encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "android",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-025-macos-to-server",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → server decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-026-macos-to-cli",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-027-macos-to-ios",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-028-macos-to-android",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-029-macos-to-windows",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-030-macos-to-linux",
+      "category": "interop",
+      "description": "macOS desktop encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "macos",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-031-windows-to-server",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → server decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-032-windows-to-cli",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-033-windows-to-ios",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-034-windows-to-android",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-035-windows-to-macos",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-036-windows-to-linux",
+      "category": "interop",
+      "description": "Windows desktop encrypts envelope → Linux desktop decrypts successfully",
+      "sender_impl": "windows",
+      "receiver_impl": "linux",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-037-linux-to-server",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → server decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "server",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-038-linux-to-cli",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → cli-device decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "cli",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-039-linux-to-ios",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → iOS app decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "ios",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-040-linux-to-android",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → Android app decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "android",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-041-linux-to-macos",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → macOS desktop decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "macos",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    },
+    {
+      "test_id": "interop-042-linux-to-windows",
+      "category": "interop",
+      "description": "Linux desktop encrypts envelope → Windows desktop decrypts successfully",
+      "sender_impl": "linux",
+      "receiver_impl": "windows",
+      "expected_outcome": {
+        "decrypts": true,
+        "payload_matches_input": true,
+        "signature_verifies": true
+      }
+    }
+  ],
+  "implementation_notes": {
+    "total_combinations": "7 implementations × 6 receivers (excluding self) = 42 tests",
+    "self_tests_excluded": "Each impl encrypting/decrypting to itself is excluded (covered by unit tests)",
+    "critical_bug_detection": "This matrix catches: P2 (canonical JSON mismatch), P13 (double-hash), P16 (wrong HKDF info string)",
+    "runner_contract": "Each implementation provides a conformance runner binary that reads test vector JSON and outputs pass/fail",
+    "ci_integration": "`make conformance` runs all 42 tests across all impls - any failure blocks PR merge"
+  }
+}

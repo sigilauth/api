@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sigilauth.com/schemas/challenge.json",
+  "title": "Challenge Schemas",
+  "description": "JSON schemas for authentication challenge operations",
+  "definitions": {
+    "Action": {
+      "type": "object",
+      "required": ["type", "description"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Machine-readable action type"
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable description"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "Pictogram": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 5,
+      "maxItems": 5,
+      "description": "5-element emoji or name array"
+    },
+    "Fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA256 hash of device public key, hex-encoded"
+    },
+    "ChallengeRequest": {
+      "type": "object",
+      "required": ["fingerprint", "device_public_key", "action"],
+      "properties": {
+        "fingerprint": { "$ref": "#/definitions/Fingerprint" },
+        "device_public_key": {
+          "type": "string",
+          "description": "Base64-encoded compressed P-256 public key (33 bytes)"
+        },
+        "action": { "$ref": "#/definitions/Action" }
+      }
+    },
+    "ChallengeCreated": {
+      "type": "object",
+      "required": ["challenge_id", "fingerprint", "pictogram", "pictogram_speakable", "expires_at"],
+      "properties": {
+        "challenge_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fingerprint": { "$ref": "#/definitions/Fingerprint" },
+        "pictogram": { "$ref": "#/definitions/Pictogram" },
+        "pictogram_speakable": {
+          "type": "string",
+          "description": "Space-separated speakable names"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ChallengeNotification": {
+      "type": "object",
+      "required": ["type", "challenge_id", "server_id", "challenge_bytes", "action", "server_signature", "expires_at", "respond_to"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "challenge"
+        },
+        "challenge_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "server_id": { "type": "string" },
+        "challenge_bytes": {
+          "type": "string",
+          "description": "Base64-encoded 32 random bytes"
+        },
+        "action": { "$ref": "#/definitions/Action" },
+        "server_signature": {
+          "type": "string",
+          "description": "Base64-encoded ECDSA signature (64 bytes)"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "respond_to": {
+          "type": "string",
+          "format": "uri"
+        }
+      }
+    },
+    "ChallengeResponse": {
+      "type": "object",
+      "required": ["challenge_id", "device_public_key", "decision", "signature", "timestamp"],
+      "properties": {
+        "challenge_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "device_public_key": { "type": "string" },
+        "decision": {
+          "type": "string",
+          "enum": ["approved", "rejected"]
+        },
+        "signature": {
+          "type": "string",
+          "description": "Base64-encoded ECDSA signature (64 bytes)"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ChallengeVerified": {
+      "type": "object",
+      "required": ["verified", "fingerprint", "pictogram", "pictogram_speakable"],
+      "properties": {
+        "verified": { "type": "boolean" },
+        "fingerprint": { "$ref": "#/definitions/Fingerprint" },
+        "pictogram": { "$ref": "#/definitions/Pictogram" },
+        "pictogram_speakable": { "type": "string" },
+        "action": { "$ref": "#/definitions/Action" }
+      }
+    }
+  }
+}

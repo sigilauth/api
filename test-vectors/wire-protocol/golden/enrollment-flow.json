@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIGIL-CONV-V1 Enrollment Flow Test Vectors",
+  "description": "Complete enrollment state machine (§8) with out-of-band admin approval",
+  "spec_ref": "api/wire-protocol.md §8, §9.4",
+  "license": "Apache-2.0",
+  "flow_description": "Device requests enrollment → server responds pending → admin approves OOB → server sends approval envelope",
+  "vectors": [
+    {
+      "name": "Successful enrollment flow",
+      "description": "Complete flow from request to approval",
+      "prerequisites": {
+        "device_keypair": {
+          "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+          "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6"
+        },
+        "server_keypair": {
+          "private_key_hex": "a1b2c3d4e5f6071819202122232425262728293031323334353637383940414243",
+          "public_key_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0"
+        },
+        "pair_complete": true,
+        "note": "Enrollment requires completed pair handshake"
+      },
+      "step1_client_request": {
+        "timestamp": 1714122000,
+        "action": "enrollment.request",
+        "envelope": {
+          "payload": {
+            "action": "enrollment.request",
+            "body": {
+              "user_identifier": "alice@example.com",
+              "device_info": {
+                "name": "Alice's iPhone",
+                "platform": "ios",
+                "model": "iPhone 15 Pro",
+                "os_version": "18.0"
+              },
+              "attestation": {
+                "platform": "ios",
+                "attestation_object": "base64(...)",
+                "client_data_hash": "base64(...)"
+              }
+            },
+            "timestamp": 1714122000,
+            "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+            "audience": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "signed_by": "client",
+          "encrypted_to": "server"
+        }
+      },
+      "step2_server_pending_response": {
+        "timestamp": 1714122001,
+        "envelope": {
+          "payload": {
+            "status": "pending",
+            "body": {
+              "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+              "device_fingerprint": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223",
+              "device_pictogram": ["apple", "banana", "plane", "car", "dog", "fish"],
+              "device_pictogram_speakable": "apple banana plane car dog fish",
+              "message": "Awaiting admin approval. Share your pictogram with your administrator.",
+              "poll_interval": 30
+            },
+            "timestamp": 1714122001,
+            "nonce": "f1e2d3c4b5a69708f0e1d2c3b4a59687"
+          },
+          "signed_by": "server",
+          "encrypted_to": "client"
+        },
+        "server_state": {
+          "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+          "device_fingerprint": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223",
+          "client_public_key": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+          "user_identifier": "alice@example.com",
+          "status": "pending",
+          "created_at": "2026-04-26T10:00:00Z",
+          "expires_at": "2026-04-27T10:00:00Z",
+          "note": "Pending enrollment TTL: 24 hours"
+        }
+      },
+      "step3_oob_admin_approval": {
+        "timestamp": 1714122300,
+        "description": "User contacts admin (email, Slack, phone) with pictogram",
+        "user_message": "My pictogram is: apple banana plane car dog fish — please approve enrollment",
+        "admin_ui_display": {
+          "pending_enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+          "user_identifier": "alice@example.com",
+          "device_info": {
+            "name": "Alice's iPhone",
+            "platform": "ios",
+            "sanitized": true,
+            "note": "Admin UI MUST sanitize device_info.name (SIG-2026-RAVEN-4)"
+          },
+          "device_pictogram": ["apple", "banana", "plane", "car", "dog", "fish"],
+          "device_pictogram_speakable": "apple banana plane car dog fish"
+        },
+        "admin_action": "Clicks 'Approve' after verifying pictogram matches user report",
+        "integrator_api_call": {
+          "endpoint": "POST /admin/enrollments/{enrollment_id}/approve",
+          "auth": "Bearer {admin_token}",
+          "scope": "Integrator-scope endpoint (not wire protocol - see §8.3, SIG-2026-RAVEN-16)"
+        }
+      },
+      "step4_server_approval_notification": {
+        "timestamp": 1714122305,
+        "envelope": {
+          "action": "enrollment.approved",
+          "payload": {
+            "action": "enrollment.approved",
+            "body": {
+              "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+              "approved_at": "2026-04-26T10:05:05Z",
+              "approved_by": "admin@example.com"
+            },
+            "timestamp": 1714122305,
+            "nonce": "a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8"
+          },
+          "signed_by": "server",
+          "encrypted_to": "client",
+          "delivery": "push notification via relay.sigilauth.com"
+        },
+        "client_response": "None required (client updates local state to enrolled)"
+      },
+      "final_state": {
+        "client_status": "enrolled",
+        "server_status": "approved",
+        "note": "Client can now perform authenticated actions (challenge, MPA, decrypt)"
+      }
+    },
+    {
+      "name": "Enrollment rejection",
+      "description": "Admin rejects enrollment request",
+      "step3_admin_action": "Clicks 'Reject' due to unrecognized device or policy violation",
+      "step4_server_rejection_notification": {
+        "envelope": {
+          "action": "enrollment.rejected",
+          "payload": {
+            "action": "enrollment.rejected",
+            "body": {
+              "enrollment_id": "550e8400-e29b-41d4-a716-446655440001",
+              "rejected_at": "2026-04-26T10:10:00Z",
+              "rejected_by": "admin@example.com",
+              "reason": "Device not recognized"
+            },
+            "timestamp": 1714122600,
+            "nonce": "b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9"
+          }
+        }
+      },
+      "final_state": {
+        "client_status": "rejected",
+        "server_status": "rejected",
+        "note": "Client may retry enrollment with new request"
+      }
+    },
+    {
+      "name": "Enrollment expiry (24-hour TTL)",
+      "description": "Pending enrollment expires before admin approval",
+      "created_at": "2026-04-26T10:00:00Z",
+      "expires_at": "2026-04-27T10:00:00Z",
+      "admin_attempts_approval_at": "2026-04-27T10:00:01Z",
+      "server_response": {
+        "status": "error",
+        "body": {
+          "error": "enrollment_expired",
+          "message": "Enrollment request expired. Please retry."
+        }
+      },
+      "client_action": "Re-submit enrollment request with new enrollment.request envelope"
+    },
+    {
+      "name": "Enrollment status polling (optional)",
+      "description": "Client polls enrollment status if push notification fails",
+      "step1_client_poll_request": {
+        "envelope": {
+          "action": "enrollment.status",
+          "payload": {
+            "action": "enrollment.status",
+            "body": {
+              "enrollment_id": "550e8400-e29b-41d4-a716-446655440000"
+            },
+            "timestamp": 1714122060,
+            "nonce": "c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0",
+            "audience": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        }
+      },
+      "step2_server_poll_response": {
+        "envelope": {
+          "payload": {
+            "status": "ok",
+            "body": {
+              "enrollment_status": "pending",
+              "message": "Awaiting admin approval"
+            },
+            "timestamp": 1714122061,
+            "nonce": "d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1"
+          }
+        },
+        "note": "Client should poll at intervals suggested by poll_interval (default 30s)"
+      }
+    }
+  ],
+  "state_machine": {
+    "states": ["pending", "approved", "rejected", "expired"],
+    "transitions": [
+      {"from": "pending", "to": "approved", "trigger": "admin approval"},
+      {"from": "pending", "to": "rejected", "trigger": "admin rejection"},
+      {"from": "pending", "to": "expired", "trigger": "24-hour TTL expiry"},
+      {"from": "expired", "to": "pending", "trigger": "client re-submits enrollment request"},
+      {"from": "rejected", "to": "pending", "trigger": "client re-submits enrollment request"}
+    ],
+    "terminal_states": ["approved"]
+  },
+  "security_requirements": {
+    "device_info_sanitization": "Admin UI MUST sanitize device_info.name to prevent XSS, terminal injection, CSV injection (SIG-2026-RAVEN-4)",
+    "admin_approval_auth": "Admin approval endpoint MUST require authentication to prevent unauthorized approvals",
+    "no_batch_approval": "Admin UI MUST NOT allow batch-approve of pending enrollments (forces per-device pictogram verification)",
+    "rate_limiting": "Max 10 enrollment.request per client fingerprint per minute, max 100 concurrent pending enrollments server-wide",
+    "pictogram_derivation": "Device pictogram = 64-entry wordlist derivation from SHA256(device_public_key) per api/pictogram-wordlist.md (distinct from session pictogram)",
+    "oob_channel_examples": "Email, Slack, phone, support ticket — integrator-defined"
+  },
+  "implementation_notes": {
+    "enrollment_vs_pair": "Enrollment (§8) is distinct from pair handshake (§4). Pair establishes server trust, enrollment establishes user/device trust.",
+    "device_pictogram_vs_session": "Device pictogram: static, 64-entry pool. Session pictogram: ephemeral, 192-entry pool, Argon2id KDF.",
+    "push_delivery": "Approval notification delivered via relay.sigilauth.com (§5.5) — relay MUST treat envelope as opaque (SIG-2026-RAVEN-12)",
+    "ttl_configuration": "24-hour default, configurable per deployment",
+    "poll_interval": "30s default, configurable based on expected approval latency"
+  }
+}

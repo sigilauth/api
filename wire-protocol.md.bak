@@ -1,0 +1,1058 @@
+# Sigil Auth — Wire Protocol (SIGIL-CONV-V1)
+
+**License:** Apache-2.0  
+**Status:** Normative specification  
+**Version:** 1.0.0  
+**Date:** 2026-04-26
+
+---
+
+## 1. Why — Transport-Independent Security
+
+### 1.1 Design Goal
+
+The SIGIL-CONV-V1 wire protocol provides **conversation-level mutual asymmetric security** independent of the transport layer. Every request and response between client and server uses cryptographic sign-then-encrypt envelopes.
+
+**Core principle:** The protocol WILL run under HTTPS in production, but we design and implement it LIKE it's running under HTTP. The protocol COULD run under HTTP and still be secure.
+
+### 1.2 Threat Model
+
+We defend against an **active on-path attacker** with full control over the network:
+
+| Threat | Defense |
+|--------|---------|
+| **Passive observation** | ECIES encryption of all payloads (confidentiality) |
+| **Active MITM during pair** | Pictogram-based out-of-band verification (mandatory user confirmation) |
+| **Message tampering** | ECDSA signatures on all messages (integrity) |
+| **Replay attacks** | Timestamp windows + nonce tracking (freshness) |
+| **Cross-server replay** | Audience binding (server pubkey hash in signatures) |
+| **Impersonation** | Mutual authentication (client and server both sign) |
+| **Compromised CAs** | No reliance on TLS certificate chains for authentication |
+| **Corporate MITM proxies** | No reliance on TLS for confidentiality or integrity |
+
+**TLS is defense-in-depth only.** All confidentiality, integrity, authentication, and replay protection comes from the protocol layer.
+
+### 1.3 Deployment Context
+
+**Production deployments SHOULD use HTTPS** for:
+- HTTP/2 performance benefits
+- Browser ecosystem compatibility
+- DPI evasion in hostile networks
+- Defense against protocol-level weaknesses we haven't found yet
+
+**Operators MAY deploy over plain HTTP** without compromising security properties. The protocol's threat model assumes the transport is hostile.
+
+**Conformance testing MUST run over plain HTTP** to verify transport-independent security.
+
+---
+
+## 2. Cryptographic Primitives
+
+All primitives match existing Sigil specifications. No new algorithms introduced.
+
+### 2.1 Algorithm Suite
+
+| Purpose | Algorithm | Parameters |
+|---------|-----------|------------|
+| Digital signature | ECDSA | P-256 (secp256r1), SHA-256 |
+| Encryption | ECIES | P-256 ECDH + HKDF-SHA256 + AES-256-GCM |
+| Key derivation | HKDF | SHA-256, context-specific info strings |
+| Hashing | SHA-256 | For signatures, fingerprints, domain separation |
+| Random generation | CSPRNG | Platform-native secure random |
+
+### 2.2 ECDSA Signature Format
+
+**Wire format:** Fixed 64-byte R||S encoding (big-endian, zero-padded)
+
+**Normalization:** BIP-62 low-S requirement (if S > order/2, signature MUST be rejected)
+
+**Domain separation:** All signatures use domain tags per `api/domain-separation.md`
+
+### 2.3 ECIES Encryption
+
+**Algorithm:** Standard ECIES with P-256 ECDH
+
+**Key derivation:**
+```
+ephemeral_keypair = ECDH.generate()
+shared_secret = ECDH(ephemeral_private, recipient_static_public)
+derived_key = HKDF-SHA256(shared_secret, salt=fingerprint, info="SIGIL-CONV-V1-AES256")
+aes_key = derived_key[0:32]
+```
+
+**Encryption:**
+```
+nonce = CSPRNG(12)  // 96-bit nonce
+ciphertext, tag = AES-256-GCM.encrypt(aes_key, nonce, plaintext, aad=ephemeral_public)
+envelope = ephemeral_public || nonce || ciphertext || tag
+```
+
+**CRITICAL:** Ephemeral keypair MUST be generated fresh for each encryption using platform CSPRNG. Ephemeral key reuse breaks IND-CCA2 security and leaks plaintext information.
+
+**Wire format:**
+```
+ephemeral_public_key (33 bytes, compressed P-256)
+|| nonce (12 bytes)
+|| ciphertext (variable)
+|| tag (16 bytes)
+```
+
+**Total overhead:** 61 bytes + ciphertext length
+
+---
+
+## 3. Identity Model
+
+Every actor has a **static P-256 keypair** serving as their cryptographic identity.
+
+### 3.1 Server Identity
+
+```
+Server Static Keypair (P-256)
+├── Private key: HSM-protected (production) or encrypted at rest (development)
+└── Public key: Sent to client during pair handshake
+```
+
+**Server identity is deployment-scoped.** Each deployment (staging, production, customer-hosted) has its own server identity keypair.
+
+**Server pubkey fingerprint:**
+```
+server_fingerprint = SHA256(server_public_key_compressed)
+```
+
+### 3.2 Client Identity
+
+```
+Device Static Keypair (P-256)
+├── Private key: Hardware-bound (Secure Enclave, StrongBox, TPM, YubiKey)
+└── Public key: Sent to server during pair handshake
+```
+
+**Device pubkey fingerprint:**
+```
+device_fingerprint = SHA256(device_public_key_compressed)
+```
+
+**Hardware binding:** Private keys are generated in hardware security modules and NEVER leave the chip. User presence (biometric or PIN) gates every signing operation.
+
+### 3.3 Key Lifetime
+
+**Static keys are long-lived.** v1 uses static keypairs only. No ephemeral session keys.
+
+**Forward secrecy:** Deferred to v2 (Noise IK with ephemeral DH). Acceptable threat model for v1 because:
+- Static keys are hardware-backed and non-extractable
+- Compromise requires physical device access + user presence bypass
+- No session transcripts stored long-term server-side
+
+---
+
+## 4. Pair Handshake
+
+Initial pairing establishes mutual trust between client and server using a **session-only pictogram** with time-bound verification.
+
+### 4.1 Handshake Initiation
+
+**Client → Server (plaintext over TLS or HTTP):**
+
+```json
+GET /pair/init?client_pub=base64(33 bytes compressed P-256)
+```
+
+**Server response (plaintext):**
+
+```json
+200 OK
+{
+  "server_id": "sigil-prod-001",
+  "server_public_key": "base64(33 bytes, compressed P-256)",
+  "server_nonce": "base64(32 bytes)",
+  "expires_at": "2026-04-26T10:00:10Z",
+  "session_pictogram": ["apple", "rocket", "fox", "anchor", "moon", "house"],
+  "session_pictogram_speakable": "apple rocket fox anchor moon house"
+}
+```
+
+**Server-side state (in-memory, 10-second TTL):**
+
+```json
+{
+  "server_nonce": "hex(32 bytes)",
+  "client_public_key": "base64(33 bytes)",
+  "status": "pending",
+  "issued_at": "Unix seconds",
+  "expires_at": "Unix seconds"
+}
+```
+
+**Server nonce properties:**
+- Cryptographically random (32 bytes from CSPRNG)
+- Single-use (consumed on first client response, regardless of success)
+- 10-second absolute TTL (no clock skew tolerance)
+- Discarded after expiry or consumption
+
+**Security note:** Both pubkeys and nonce are sent in plaintext. MITM detection happens via session pictogram OOB verification (§4.3). The 10-second window prevents offline pre-computation attacks.
+
+### 4.2 Session Pictogram Derivation
+
+**Algorithm (both client and server compute identically):**
+
+```
+inputs:
+  server_pub:    33 bytes (compressed SEC1 P-256 public key)
+  client_pub:    33 bytes (compressed SEC1 P-256 public key)
+  server_nonce:  32 bytes (cryptographic random, fresh per handshake)
+
+// Step 1: Hash inputs
+password = SHA-256(server_pub || client_pub || server_nonce)  // 32 bytes
+
+// Step 2: Argon2id key derivation
+salt     = "SIGIL-PAIR-V1\x00\x00\x00"  // 16 bytes, domain-separated, zero-padded
+derived  = Argon2id(
+             password = password,
+             salt     = salt,
+             m        = 65536,    // 64 MiB memory
+             t        = 10,       // 10 iterations
+             p        = 1,        // single-threaded
+             dkLen    = 32        // 32-byte output
+           )
+
+// Step 3: Extract 6 indices from derived key
+// Each index is 16 bits, modulo 192 (pool size)
+indices = []
+for i in 0..5:
+    word_index = (derived[2*i] << 8) | derived[2*i+1]
+    indices[i] = word_index % 192
+
+// Step 4: Map to emoji-word pairs
+session_pictogram = [PICTOGRAM_POOL[i] for i in indices]
+```
+
+**Entropy:** 6 × log₂(192) ≈ 46 bits
+
+**Work factor:** Argon2id(m=64 MiB, t=10) ≈ 3 seconds per derivation on attacker GPU
+
+**Collision resistance under 10-second window:**
+- 1000-GPU farm in 10s: ~30,000 attempts
+- 46 bits / 30,000 attempts ≈ 10⁻⁹ collision probability
+- Infeasible for real-time MITM attack
+
+**Domain separation:** Salt uses `SIGIL-PAIR-V1` domain tag per `api/domain-separation.md` pattern (zero-padded to 16 bytes for Argon2id salt requirement).
+
+### 4.3 Out-of-Band Verification (MANDATORY)
+
+**Workflow — assisted pair (with live admin):**
+
+1. User opens device app, enters server URL
+2. Device sends `GET /pair/init` with `client_pub`
+3. Server responds with `handshake_init` (server_pub + server_nonce + expires_at)
+4. Both sides compute `session_pictogram` from (server_pub, client_pub, server_nonce)
+5. **Device displays:** "Session pictogram: 🍎 🚀 🦊 ⚓ 🌙 🏠 (expires in 8s)"
+6. **Server admin UI displays:** "Pending pair from Sarah's iPhone: 🍎 🚀 🦊 ⚓ 🌙 🏠 (expires in 8s)"
+7. User reads pictogram aloud to admin (voice, in-person, Slack, phone — any OOB channel)
+8. Admin verifies pictogram on server UI matches what user reported
+9. Admin clicks "Approve" in server UI
+10. Server marks nonce consumed, issues pair completion to device
+11. Device persists `(server_pub, server_url)` to local state
+
+**If admin doesn't approve within 10 seconds:**
+- Handshake expires server-side
+- Device retries with fresh `GET /pair/init` (new nonce)
+- User re-reads new pictogram to admin
+- No replay risk (old nonce is discarded)
+
+**Client UI requirements:**
+- Display pictogram in large, emoji + text format
+- Show countdown timer ("expires in Xs")
+- Auto-refresh if handshake expires (prompt user to retry)
+- Treat pictogram mismatch as MITM attack (reject and alert)
+
+**Why session pictogram?** Attacker cannot pre-compute collisions — server_nonce is fresh per handshake and expires in 10 seconds. Argon2id work factor makes real-time grinding infeasible.
+
+### 4.4 Unassisted Pair (Self-Service)
+
+For consumer self-service deployments without live admin:
+
+**Pre-shared server pubkey distribution:**
+- App-store-baked default (hardcoded in app for official server)
+- Signed website QR code poster
+- DNSSEC TXT record at `_sigil-pubkey.<server-domain>`
+
+**Workflow:**
+1. Device receives `server_pub` during handshake
+2. Device compares `server_pub` against pre-shared pubkey
+3. If match: pair automatically approved (no admin intervention)
+4. If mismatch: reject with "Server identity does not match expected — possible MITM"
+
+**Session pictogram still displayed** for UX confidence, but cryptographic anchor is the pubkey match (not the pictogram).
+
+**Primary path:** Assisted pair (§4.3) with live admin verification. Unassisted pair is fallback for self-service deployments.
+
+###4.5 Pair Completion
+
+**Client → Server (after admin approval, or pubkey match for unassisted):**
+
+```json
+POST /pair/complete
+{
+  "server_nonce": "base64(32 bytes)",
+  "client_public_key": "base64(33 bytes)",
+  "device_info": {
+    "name": "Sarah's iPhone",
+    "platform": "ios",
+    "os_version": "18.0"
+  }
+}
+```
+
+**Server verification:**
+1. Lookup `server_nonce` in pending handshakes
+2. Verify nonce not expired (`now - issued_at <= 10s`)
+3. Verify nonce not consumed
+4. Verify `client_public_key` matches what was in `/pair/init`
+5. Mark nonce consumed
+6. Return success
+
+**Server response:**
+
+```json
+200 OK
+{
+  "status": "paired",
+  "server_public_key": "base64(33 bytes)",
+  "paired_at": "2026-04-26T10:00:09Z"
+}
+```
+
+**Expiry handling:**
+
+If nonce expired or already consumed:
+
+```json
+410 Gone
+{
+  "error": "handshake_expired",
+  "message": "Pair handshake expired or already used. Retry /pair/init."
+}
+```
+
+### 4.6 Post-Pair State
+
+After successful pair:
+
+**Client stores:**
+- `server_public_key`
+- `server_url`
+- `paired_at` timestamp
+
+**Server does NOT store client pubkey** (Sigil is stateless). Client pubkey is sent with every subsequent request envelope (§5).
+
+**Trust is unidirectional from client to server.** Server has no persistent state. Client decides which server pubkeys to trust.
+---
+
+## 5. Conversation Envelope
+
+After pairing, **every request and response** uses sign-then-encrypt envelopes.
+
+### 5.1 Request Envelope
+
+**Plaintext payload structure:**
+
+```json
+{
+  "action": "challenge.create",
+  "body": {
+    // Action-specific fields (see §7)
+  },
+  "timestamp": 1714122000,
+  "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+  "audience": "e3b0c44298fc1c149afbf4c8996fb924..."
+}
+```
+
+**Field definitions:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `action` | string | Action type (§7) |
+| `body` | object | Action-specific parameters |
+| `timestamp` | int64 | Unix seconds (UTC) |
+| `nonce` | string | 16 random bytes (hex-encoded, 32 chars) |
+| `audience` | string | SHA256(server_public_key_compressed) in hex |
+
+**Canonical JSON:** Payload MUST be serialized per RFC 8785 (sorted keys, no whitespace) before signing.
+
+**Sign-then-encrypt process:**
+
+```
+// 1. Canonicalize payload
+canonical_json = RFC8785_canonicalize(payload)
+
+// 2. Sign with domain tag
+domain_tag = "SIGIL-CONV-V1\x00"  // 16 bytes including NUL
+signed_bytes = domain_tag || canonical_json
+signature_hash = SHA256(signed_bytes)
+r, s = ECDSA_sign(client_private_key, signature_hash)
+
+// BIP-62: Normalize to low-S (SIG-2026-FINDING-5)
+if s > curve_order / 2:
+  s = curve_order - s
+client_signature = r || s  // 64 bytes R||S
+
+// 3. Build inner envelope
+inner_envelope = {
+  "client_public_key": base64(client_public_key_compressed),  // 33 bytes
+  "payload": canonical_json,
+  "signature": base64(client_signature)  // 64 bytes
+}
+inner_json = RFC8785_canonicalize(inner_envelope)
+
+// 4. Encrypt to server
+outer_ciphertext = ECIES_encrypt(server_public_key, inner_json)
+
+// 5. Send as base64
+POST /envelope
+Content-Type: application/json
+{
+  "envelope": base64(outer_ciphertext)
+}
+```
+
+**Wire format of outer ciphertext:**
+```
+ephemeral_public (33) || nonce (12) || ciphertext (variable) || tag (16)
+```
+
+### 5.2 Server Envelope Verification
+
+```
+// 1. Decrypt outer envelope
+inner_json = ECIES_decrypt(server_private_key, outer_ciphertext)
+inner_envelope = JSON.parse(inner_json)
+
+// 2. Extract client pubkey and signature
+client_public_key = base64_decode(inner_envelope.client_public_key)
+client_signature = base64_decode(inner_envelope.signature)
+payload_json = inner_envelope.payload  // already canonical from client
+
+// 3. Derive client fingerprint
+client_fingerprint = SHA256(client_public_key)
+
+// 4. Verify signature with domain tag
+r = client_signature[0:32]
+s = client_signature[32:64]
+
+// BIP-62: Reject high-S signatures (SIG-2026-FINDING-5)
+if s > curve_order / 2:
+  return error("MALFORMED_SIGNATURE")
+
+domain_tag = "SIGIL-CONV-V1\x00"
+signed_bytes = domain_tag || payload_json
+signature_hash = SHA256(signed_bytes)
+if not ECDSA_verify(client_public_key, signature_hash, r, s):
+  return error("INVALID_SIGNATURE")
+
+// 5. Parse payload
+payload = JSON.parse(payload_json)
+
+// 6. Verify replay protection (§6)
+if abs(now() - payload.timestamp) > 300:
+  return error("TIMESTAMP_EXPIRED")
+if nonce_seen(payload.nonce):
+  return error("NONCE_REUSED")
+if payload.audience != SHA256(server_public_key):
+  return error("AUDIENCE_MISMATCH")
+
+// 7. Record nonce (5-min TTL)
+nonce_store.add(payload.nonce, ttl=300)
+
+// 8. Process action
+handle_action(payload.action, payload.body, client_fingerprint)
+```
+
+### 5.3 Response Envelope
+
+Server responses use the same sign-then-encrypt pattern:
+
+```json
+{
+  "status": "ok",
+  "body": {
+    // Action-specific response
+  },
+  "timestamp": 1714122005,
+  "nonce": "f0e1d2c3b4a59687f1e2d3c4b5a69708"
+}
+```
+
+**No `audience` field in responses** — responses are encrypted to the client pubkey extracted from the request envelope.
+
+**Server signing:**
+
+```
+// 1. Canonicalize response
+canonical_json = RFC8785_canonicalize(response)
+
+// 2. Sign with domain tag
+domain_tag = "SIGIL-CONV-V1\x00"
+signed_bytes = domain_tag || canonical_json
+signature_hash = SHA256(signed_bytes)
+server_signature = ECDSA_sign(server_private_key, signature_hash)
+
+// 3. Build inner envelope
+inner_envelope = {
+  "server_public_key": base64(server_public_key_compressed),
+  "payload": canonical_json,
+  "signature": base64(server_signature)
+}
+inner_json = RFC8785_canonicalize(inner_envelope)
+
+// 4. Encrypt to client
+outer_ciphertext = ECIES_encrypt(client_public_key, inner_json)
+
+// 5. Send as base64
+{
+  "envelope": base64(outer_ciphertext)
+}
+```
+
+### 5.4 Client Response Verification
+
+Same process as server verification (§5.2), but client verifies:
+- Server signature against known `server_public_key`
+- Timestamp freshness (300s window)
+- Nonce uniqueness (client MUST maintain nonce store with 300s retention)
+- No audience check (responses don't bind audience)
+
+**CRITICAL:** Client MUST track response nonces to prevent replay attacks. Attacker capturing a response within the 300s window can replay it if client doesn't maintain a nonce store. (SIG-2026-FINDING-2)
+
+---
+
+## 6. Replay Protection
+
+### 6.1 Timestamp Window
+
+All requests and responses include `timestamp` field (Unix seconds, UTC).
+
+**Acceptance window:** 300 seconds (5 minutes)
+
+**Verification:**
+```
+if abs(current_time - message.timestamp) > 300:
+  reject("TIMESTAMP_EXPIRED")
+```
+
+**Clock skew tolerance:** 300-second window accommodates reasonable clock drift. Integrators with stricter requirements MAY reduce to 60 seconds, but MUST document the requirement.
+
+### 6.2 Nonce Tracking
+
+All requests and responses include `nonce` field (16 random bytes, hex-encoded).
+
+**Server-side nonce store:**
+- Type: LRU cache or Bloom filter
+- Retention: 300 seconds (matches timestamp window)
+- Key: nonce hex string (32 chars)
+- Value: timestamp of first observation
+
+**Verification:**
+```
+if nonce_store.contains(nonce):
+  reject("NONCE_REUSED")
+nonce_store.add(nonce, ttl=300)
+```
+
+**Implementation notes:**
+- Bloom filters acceptable for low-collision use cases (0.1% false positive rate)
+- Redis `SET nonce EX 300 NX` provides atomic check-and-set
+- In-memory maps require TTL eviction (sweep every 60s)
+
+### 6.3 Audience Binding
+
+Client requests include `audience` field = `SHA256(server_public_key_compressed)` in hex.
+
+**Purpose:** Prevents cross-server replay. Attacker cannot replay a request envelope intended for Server A to Server B.
+
+**Server verification:**
+```
+expected_audience = SHA256(server_public_key)
+if payload.audience != expected_audience:
+  reject("AUDIENCE_MISMATCH")
+```
+
+**Server responses do NOT include audience** — responses are encrypted to the specific client pubkey from the request, providing implicit binding.
+
+---
+
+## 7. Action Types
+
+All envelope requests specify an `action` field identifying the operation.
+
+### 7.1 Enrollment Actions
+
+| Action | Direction | Description |
+|--------|-----------|-------------|
+| `enrollment.request` | Client → Server | Request enrollment (device awaits admin approval) |
+| `enrollment.status` | Client → Server | Poll enrollment status |
+| `enrollment.approved` | Server → Client | Admin approved enrollment (push notification) |
+
+### 7.2 Authentication Actions
+
+| Action | Direction | Description |
+|--------|-----------|-------------|
+| `challenge.create` | Integrator → Server | Create authentication challenge |
+| `challenge.notify` | Server → Client | Deliver challenge (push or WebSocket) |
+| `challenge.respond` | Client → Server | Submit signed challenge response |
+
+### 7.3 Multi-Party Authorization (MPA)
+
+| Action | Direction | Description |
+|--------|-----------|-------------|
+| `mpa.request` | Integrator → Server | Request M-of-N approval |
+| `mpa.notify` | Server → Client | Deliver MPA approval request |
+| `mpa.respond` | Client → Server | Submit approval or rejection |
+| `mpa.status` | Integrator → Server | Poll MPA completion status |
+
+### 7.4 Secure Decrypt
+
+| Action | Direction | Description |
+|--------|-----------|-------------|
+| `decrypt.request` | Integrator → Server | Request device decrypt payload |
+| `decrypt.notify` | Server → Client | Deliver encrypted payload for decryption |
+| `decrypt.respond` | Client → Server | Submit decrypted result |
+| `decrypt.status` | Integrator → Server | Retrieve decrypted payload |
+
+---
+
+## 8. Pending-Approval State Machine
+
+Enrollment flow requires out-of-band admin approval.
+
+### 8.1 Client Enrollment Request
+
+**Client → Server (envelope):**
+
+```json
+{
+  "action": "enrollment.request",
+  "body": {
+    "user_identifier": "sarah@example.com",
+    "device_info": {
+      "name": "Sarah's iPhone",
+      "platform": "ios",
+      "model": "iPhone 15 Pro",
+      "os_version": "18.0"
+    },
+    "attestation": {
+      "platform": "ios",
+      "attestation_object": "base64(...)",
+      "client_data_hash": "base64(...)"
+    }
+  },
+  "timestamp": 1714122000,
+  "nonce": "...",
+  "audience": "..."
+}
+```
+
+**Server response (envelope):**
+
+```json
+{
+  "status": "pending",
+  "body": {
+    "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+    "device_fingerprint": "a1b2c3d4...",
+    "device_pictogram": ["apple", "banana", "plane", "car", "dog", "fish"],
+    "device_pictogram_speakable": "apple banana plane car dog fish",
+    "message": "Awaiting admin approval. Share your pictogram with your administrator.",
+    "poll_interval": 30
+  },
+  "timestamp": 1714122001,
+  "nonce": "..."
+}
+```
+
+### 8.2 Server Pending State
+
+**Server stores (in-memory or database):**
+
+```json
+{
+  "enrollment_id": "uuid",
+  "device_fingerprint": "hex(64)",
+  "client_public_key": "base64(33)",
+  "user_identifier": "string",
+  "device_info": {...},
+  "status": "pending",
+  "created_at": "ISO8601",
+  "expires_at": "ISO8601"  // 24 hours from creation
+}
+```
+
+**Pending enrollment TTL:** 24 hours. After expiry, client must re-request enrollment.
+
+### 8.3 Admin Approval (Out-of-Band)
+
+**Admin flow:**
+1. User contacts admin (email, Slack, phone): "My pictogram is apple banana plane car dog fish — please approve"
+2. Admin logs into integrator's admin panel
+3. Admin sees pending enrollment with pictogram
+4. Admin verifies pictogram matches what user reported
+5. Admin clicks "Approve"
+
+**Integrator's admin panel calls:**
+
+```
+POST /admin/enrollments/{enrollment_id}/approve
+Authorization: Bearer {admin_token}
+```
+
+**Server actions on approval:**
+1. Update enrollment status to `approved`
+2. Notify client via push (envelope to device fingerprint)
+
+### 8.4 Approval Notification (Push)
+
+**Server → Client (envelope via push relay):**
+
+```json
+{
+  "action": "enrollment.approved",
+  "body": {
+    "enrollment_id": "550e8400-e29b-41d4-a716-446655440000",
+    "approved_at": "2026-04-26T10:05:00Z",
+    "approved_by": "admin@example.com"
+  },
+  "timestamp": 1714122300,
+  "nonce": "..."
+}
+```
+
+**Client response:** None required. Client updates local state to `enrolled`.
+
+### 8.5 Enrollment Status Polling (Optional)
+
+If push notification fails, client MAY poll:
+
+**Client → Server (envelope):**
+
+```json
+{
+  "action": "enrollment.status",
+  "body": {
+    "enrollment_id": "550e8400-e29b-41d4-a716-446655440000"
+  },
+  "timestamp": 1714122060,
+  "nonce": "...",
+  "audience": "..."
+}
+```
+
+**Server response:**
+
+```json
+{
+  "status": "ok",
+  "body": {
+    "enrollment_status": "approved" | "pending" | "rejected" | "expired",
+    "approved_at": "ISO8601",  // if approved
+    "approved_by": "string"    // if approved
+  },
+  "timestamp": 1714122061,
+  "nonce": "..."
+}
+```
+
+---
+
+## 9. Test Vectors
+
+Test vectors are at `api/test-vectors/wire-protocol/`.
+
+### 9.1 Vector Structure
+
+```
+api/test-vectors/wire-protocol/
+├── session-pictogram.json       # Session pictogram derivation (Argon2id)
+├── pair-handshake.json          # Complete pair handshake with 10s TTL
+├── envelope-request.json        # Full sign-then-encrypt request
+├── envelope-response.json       # Full sign-then-encrypt response
+├── enrollment-flow.json         # Complete enrollment state machine
+└── replay-attacks.json          # Invalid timestamp/nonce/audience cases
+```
+
+### 9.2 Worked Example — Pair Over HTTP
+
+**Scenario:** Client pairs with server over plain `http://` (no TLS).
+
+**Client request:**
+```
+POST http://sigil.example.com/pair
+Content-Type: application/json
+
+{
+  "client_public_key": "AwEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMQ==",
+  "device_info": {"name": "Test Device", "platform": "cli"}
+}
+```
+
+**Server response:**
+```
+200 OK
+Content-Type: application/json
+
+{
+  "server_id": "test-server",
+  "server_public_key": "AgEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMg==",
+  "server_pictogram": ["apple", "banana", "grapes", "orange", "lemon", "cherry"],
+  "server_pictogram_speakable": "apple banana grapes orange lemon cherry",
+  "pair_timestamp": "2026-04-26T10:00:00Z"
+}
+```
+
+**Security analysis (over plain HTTP with active MITM):**
+
+| Property | Holds? | Evidence |
+|----------|--------|----------|
+| Confidentiality of pubkeys | NO | Pubkeys sent in plaintext — acceptable (public by definition) |
+| MITM detection | YES | User verifies pictogram OOB (phone call to admin) |
+| Server impersonation | BLOCKED | MITM cannot forge server pubkey matching expected pictogram |
+| Client impersonation | BLOCKED | Subsequent envelopes require client signature with client private key |
+
+**Conclusion:** Pair handshake over HTTP is secure IF user performs OOB pictogram verification. MITM attack is detectable.
+
+### 9.3 Test Obligations
+
+**Conformance tests MUST include:**
+1. Session pictogram derivation (known server_pub + client_pub + server_nonce → expected indices and emoji-word labels)
+2. Pair handshake over plain HTTP with 10-second TTL (verify MITM detection, expiry handling)
+3. Envelope request/response over plain HTTP (verify confidentiality and integrity)
+4. Replay attack tests (stale timestamp, reused nonce, wrong audience, reused server_nonce)
+5. Signature verification (invalid signatures, BIP-62 high-S rejection)
+
+All test vectors use **RFC 6979 deterministic ECDSA** for reproducibility. Argon2id test vectors use fixed parameters (m=65536, t=10, p=1) with placeholder emoji-word pool until curation complete.
+
+---
+
+## 10. Migration from Current Protocol
+
+### 10.1 Breaking Change
+
+This is a **protocol-breaking change**. Current Sigil deployments use:
+- Plaintext JSON challenges over TLS (per DECISIONS.md D2)
+- ECIES encryption only for sensitive payloads (MPA, decrypt)
+
+SIGIL-CONV-V1 wraps **every request and response** in sign-then-encrypt envelopes.
+
+### 10.2 Migration Strategy
+
+**Pre-v1.0 deployments:** None exist in production. First production release will ship with SIGIL-CONV-V1.
+
+**Future migrations:** If v2 is introduced, both protocols MAY coexist during a migration window. Servers will negotiate protocol version via `/info` endpoint:
+
+```json
+GET /info
+{
+  "server_id": "...",
+  "protocol_versions": ["SIGIL-CONV-V1", "SIGIL-CONV-V2"],
+  "preferred_version": "SIGIL-CONV-V2"
+}
+```
+
+Clients choose highest mutually-supported version.
+
+**Downgrade attack mitigation (SIG-2026-FINDING-4):** `/info` endpoint is unauthenticated (plaintext before envelope exchange). Active MITM can strip higher versions from response, forcing downgrade.
+
+**Defense:** Clients SHOULD cache the highest-known-supported protocol version from previous successful handshakes. If cached version is missing from `/info` response, client SHOULD alert user to potential downgrade attack before proceeding.
+
+### 10.3 Backward Compatibility
+
+**v1 has no backward compatibility requirements.** This is the first normative wire protocol specification.
+
+---
+
+## 11. Forward Secrecy — Future Work
+
+### 11.1 v1 Static Keys Only
+
+SIGIL-CONV-V1 uses **static keypairs only**. No ephemeral session keys. No forward secrecy.
+
+**Rationale:**
+- Static keys are hardware-backed and non-extractable
+- Compromise requires physical device access + biometric bypass (very high bar)
+- Server is stateless — no long-term transcript storage
+- Acceptable threat model for MVP
+
+**Risk:** If client or server private key is compromised (e.g., hardware extraction attack), past encrypted messages can be decrypted retroactively.
+
+### 11.2 v2 Ephemeral DH (Noise IK)
+
+Future v2 will add **ephemeral Diffie-Hellman** per session for forward secrecy.
+
+**Candidate protocol:** Noise IK pattern
+- Static-to-static authentication (existing keypairs)
+- Ephemeral-ephemeral key exchange per session
+- Forward secrecy: compromise of static keys does not decrypt past sessions
+
+**Migration plan:** v2 introduced as opt-in. v1 continues indefinitely for devices without ephemeral key support.
+
+---
+
+## 12. Security Properties Summary
+
+| Property | Mechanism |
+|----------|-----------|
+| **Confidentiality** | ECIES encryption of all payloads |
+| **Integrity** | ECDSA signatures on all messages |
+| **Authentication (client → server)** | Client signs requests with hardware-backed private key |
+| **Authentication (server → client)** | Server signs responses with server private key |
+| **MITM detection** | Pictogram OOB verification during pair |
+| **Replay protection** | Timestamp window (300s) + nonce tracking |
+| **Cross-server replay protection** | Audience binding (server pubkey hash in requests) |
+| **Transport independence** | All properties hold over plain HTTP |
+| **Forward secrecy** | NOT PROVIDED in v1 (deferred to v2) |
+
+---
+
+## 13. Implementation Compliance
+
+All Sigil implementations MUST implement this protocol:
+
+| Component | Status |
+|-----------|--------|
+| Server (Go) | PENDING |
+| CLI Device (Go) | PENDING |
+| iOS App (Swift) | PENDING |
+| Android App (Kotlin) | PENDING |
+| macOS Desktop (Swift) | PENDING |
+| Windows Desktop (C#) | PENDING |
+| Linux Desktop (Rust/Go) | PENDING |
+
+**Conformance requirement:** All implementations MUST pass test vectors in `api/test-vectors/wire-protocol/`.
+
+---
+
+## 14. References
+
+### 14.1 Normative References
+
+- **RFC 8785** — JSON Canonicalization Scheme (JCS)
+- **RFC 6979** — Deterministic ECDSA signature generation
+- **BIP-62** — Low-S signature normalization (malleability prevention)
+- **FIPS 186-4** — Digital Signature Standard (ECDSA on P-256)
+- **NIST SP 800-56A** — ECDH key agreement
+- **NIST SP 800-108** — HKDF key derivation
+
+### 14.2 Cross-References
+
+- `api/domain-separation.md` — Signature domain tags
+- `api/pictogram-wordlist.md` — Canonical 192-entry emoji-word pool for session pictogram derivation (requires update from 64-entry pool)
+- `api/test-vectors/wire-protocol/` — Normative test vectors
+- `working/DECISIONS.md` — D2 (plaintext challenges superseded by this spec)
+
+### 14.3 Implementation Libraries
+
+**ECIES:**
+- Go: `github.com/ecies/go/v2`
+- Swift: `CryptoKit` + manual ECIES (Apple does not provide ECIES, requires custom impl)
+- Kotlin: `org.bouncycastle.crypto.engines.IESEngine`
+- Rust: `ecies-ed25519` or `ecies` crate
+
+**Canonical JSON (RFC 8785):**
+- JavaScript: `canonicalize` (npm)
+- Python: `canonicaljson` (PyPI)
+- Go: `github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer`
+
+**Argon2id:**
+- Go: `golang.org/x/crypto/argon2`
+- Swift: `CryptoSwift` or `Argon2Swift`
+- Kotlin: `de.mkammerer.argon2-jvm`
+- Rust: `argon2` crate
+- C#: `Isopoh.Cryptography.Argon2`
+
+---
+
+## Appendix A: Envelope Byte Layout
+
+### A.1 Request Envelope (Outer Layer)
+
+```
+Outer ciphertext (base64-encoded in JSON):
+┌─────────────────────────────────────────────────────────┐
+│ Ephemeral Public Key (33 bytes, compressed P-256)      │
+├─────────────────────────────────────────────────────────┤
+│ AES-GCM Nonce (12 bytes)                                │
+├─────────────────────────────────────────────────────────┤
+│ Ciphertext (variable, inner envelope encrypted)         │
+├─────────────────────────────────────────────────────────┤
+│ AES-GCM Tag (16 bytes)                                  │
+└─────────────────────────────────────────────────────────┘
+```
+
+### A.2 Request Envelope (Inner Layer, Plaintext Before Encryption)
+
+```json
+{
+  "client_public_key": "base64(33 bytes)",
+  "payload": "{\"action\":\"...\",\"body\":{...},\"timestamp\":...,\"nonce\":\"...\",\"audience\":\"...\"}",
+  "signature": "base64(64 bytes R||S)"
+}
+```
+
+**Note:** `payload` is the canonical JSON string (not a nested object). Server parses after signature verification.
+
+### A.3 Signature Input
+
+```
+Signed bytes:
+┌─────────────────────────────────────────────────────────┐
+│ Domain tag: "SIGIL-CONV-V1\x00" (16 bytes)             │
+├─────────────────────────────────────────────────────────┤
+│ Canonical JSON payload (variable)                       │
+└─────────────────────────────────────────────────────────┘
+
+Hash: SHA256(domain_tag || canonical_json)
+Signature: ECDSA-P256-Sign(private_key, hash)
+```
+
+---
+
+## Appendix B: Operator Deployment Recommendations
+
+### B.1 HTTPS Deployment (Recommended)
+
+```
+Client <--HTTPS--> Load Balancer <--HTTP--> Sigil Service
+         (TLS termination)
+```
+
+**Benefits:**
+- HTTP/2 multiplexing
+- Browser compatibility (WebSocket over HTTPS)
+- Defense in depth
+
+**TLS certificate:** Standard Let's Encrypt or commercial CA. Sigil does not rely on cert validation for authentication.
+
+### B.2 HTTP Deployment (Supported)
+
+```
+Client <--HTTP--> Sigil Service
+```
+
+**Use cases:**
+- Internal networks with IPsec or WireGuard
+- Testing and development
+- Air-gapped deployments
+
+**Security:** All protocol security properties hold. No degradation.
+
+### B.3 Corporate MITM Proxies
+
+Sigil works correctly behind corporate MITM proxies (e.g., Zscaler, Palo Alto) that intercept HTTPS.
+
+**How:** Protocol security does not depend on TLS. MITM proxy sees encrypted envelopes, cannot decrypt without client/server private keys.
+
+**Pictogram verification:** User verifies server pictogram OOB (phone call, email) — proxy cannot forge.
+
+---
+
+**End of specification.**

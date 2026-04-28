@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SIGIL-CONV-V1 Replay Attack Test Vectors",
+  "description": "Test vectors proving replay protection via timestamp window, nonce tracking, and audience binding",
+  "spec_ref": "api/wire-protocol.md §6",
+  "license": "Apache-2.0",
+  "replay_protection_mechanisms": {
+    "timestamp_window": "300 seconds (5 minutes)",
+    "nonce_tracking": "LRU cache or Bloom filter with 300s TTL",
+    "audience_binding": "SHA256(server_public_key_compressed) in request payload"
+  },
+  "vectors": [
+    {
+      "name": "Valid envelope (baseline)",
+      "description": "Legitimate envelope within timestamp window, unique nonce, correct audience",
+      "envelope_id": "baseline-001",
+      "client_public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "server_public_key_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "payload": {
+        "action": "challenge.respond",
+        "body": {"challenge_id": "123", "response": "abc"},
+        "timestamp": 1714122000,
+        "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+        "audience": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "verification_time": 1714122100,
+      "elapsed_seconds": 100,
+      "expected_result": "accept",
+      "reason": "Timestamp fresh, nonce unique, audience correct"
+    },
+    {
+      "name": "Exact replay within window",
+      "description": "Attacker captures envelope and replays it 60 seconds later",
+      "envelope_id": "baseline-001",
+      "original_verification_time": 1714122100,
+      "replay_verification_time": 1714122160,
+      "nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "nonce_first_seen": 1714122100,
+      "nonce_retention_ttl": 300,
+      "expected_result": "reject",
+      "error_code": "NONCE_REUSED",
+      "reason": "Nonce already in server's nonce store (seen 60s ago, still within 300s TTL)"
+    },
+    {
+      "name": "Replay after nonce TTL expiry",
+      "description": "Attacker waits 301 seconds (past TTL) and replays",
+      "envelope_id": "baseline-001",
+      "original_verification_time": 1714122000,
+      "replay_verification_time": 1714122301,
+      "elapsed_since_original": 301,
+      "nonce_retention_ttl": 300,
+      "expected_result": "reject",
+      "error_code": "TIMESTAMP_EXPIRED",
+      "reason": "Nonce evicted from store, but timestamp now outside 300s window"
+    },
+    {
+      "name": "Timestamp too old (stale replay)",
+      "description": "Attacker replays 6-minute-old envelope",
+      "envelope_id": "stale-001",
+      "payload_timestamp": 1714122000,
+      "verification_time": 1714122360,
+      "elapsed_seconds": 360,
+      "timestamp_window": 300,
+      "expected_result": "reject",
+      "error_code": "TIMESTAMP_EXPIRED",
+      "reason": "abs(now - timestamp) = 360 > 300"
+    },
+    {
+      "name": "Timestamp in future (clock skew attack)",
+      "description": "Attacker sets timestamp 6 minutes in future",
+      "envelope_id": "future-001",
+      "payload_timestamp": 1714122360,
+      "verification_time": 1714122000,
+      "elapsed_seconds": -360,
+      "timestamp_window": 300,
+      "expected_result": "reject",
+      "error_code": "TIMESTAMP_EXPIRED",
+      "reason": "abs(now - timestamp) = 360 > 300 (future timestamp)"
+    },
+    {
+      "name": "Cross-server replay (audience mismatch)",
+      "description": "Attacker captures envelope for Server A, replays to Server B",
+      "envelope_id": "cross-server-001",
+      "server_a_pubkey_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+      "server_a_audience_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "server_b_pubkey_hex": "02e6642fd69bd211f93f7f1f36ca51a26a4fb8edd3e2e0c0f0e0c0e0c0e0c0e0c0",
+      "server_b_audience_hex": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091011121314151617181920212223",
+      "payload_audience": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "verifying_server": "Server B",
+      "expected_result": "reject",
+      "error_code": "AUDIENCE_MISMATCH",
+      "reason": "Envelope audience = Server A fingerprint, but Server B is verifying"
+    },
+    {
+      "name": "Nonce collision (different payloads)",
+      "description": "Two clients happen to generate same nonce (1 in 2^128 probability)",
+      "client_1_nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "client_1_action": "challenge.respond",
+      "client_1_timestamp": 1714122000,
+      "client_2_nonce": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "client_2_action": "enrollment.request",
+      "client_2_timestamp": 1714122050,
+      "verification_order": "Client 1 verified first, Client 2 second",
+      "expected_result_client_2": "reject",
+      "error_code": "NONCE_REUSED",
+      "reason": "Nonce store prevents collision (even with different payloads)",
+      "probability": "2^-128 ≈ 1 in 340 undecillion (cryptographically negligible)"
+    },
+    {
+      "name": "Modified timestamp replay",
+      "description": "Attacker captures envelope, modifies timestamp to be fresh, replays",
+      "original_envelope": {
+        "payload": "{\"action\":\"challenge.respond\",\"timestamp\":1714122000,\"nonce\":\"abc\"}",
+        "signature": "original_sig_hex"
+      },
+      "modified_envelope": {
+        "payload": "{\"action\":\"challenge.respond\",\"timestamp\":1714122300,\"nonce\":\"abc\"}",
+        "signature": "original_sig_hex"
+      },
+      "expected_result": "reject",
+      "error_code": "INVALID_SIGNATURE",
+      "reason": "Modifying timestamp changes payload hash, signature no longer valid"
+    },
+    {
+      "name": "Modified nonce replay",
+      "description": "Attacker captures envelope, modifies nonce to be unique, replays",
+      "original_envelope": {
+        "payload": "{\"action\":\"challenge.respond\",\"timestamp\":1714122000,\"nonce\":\"abc\"}",
+        "signature": "original_sig_hex"
+      },
+      "modified_envelope": {
+        "payload": "{\"action\":\"challenge.respond\",\"timestamp\":1714122000,\"nonce\":\"xyz\"}",
+        "signature": "original_sig_hex"
+      },
+      "expected_result": "reject",
+      "error_code": "INVALID_SIGNATURE",
+      "reason": "Modifying nonce changes payload hash, signature no longer valid"
+    }
+  ],
+  "response_nonce_tracking": {
+    "requirement": "Client MUST track response nonces (SIG-2026-FINDING-2)",
+    "attack_scenario": "Server sends response at t=0. Attacker captures ciphertext. At t=100, attacker replays response to client.",
+    "vectors": [
+      {
+        "name": "Response replay within window",
+        "response_nonce": "f0e1d2c3b4a59687f1e2d3c4b5a69708",
+        "original_response_time": 1714122000,
+        "replay_time": 1714122100,
+        "client_nonce_store_contains": "f0e1d2c3b4a59687f1e2d3c4b5a69708",
+        "expected_result": "reject",
+        "error_code": "NONCE_REUSED",
+        "reason": "Client detects replayed response via nonce tracking"
+      },
+      {
+        "name": "Client without nonce tracking (vulnerable)",
+        "response_nonce": "f0e1d2c3b4a59687f1e2d3c4b5a69708",
+        "client_tracks_nonces": false,
+        "expected_result": "accept",
+        "vulnerability": "Client accepts replayed response (fails spec compliance)",
+        "impact": "Attacker can replay old server responses to client"
+      }
+    ]
+  },
+  "nonce_store_implementation": {
+    "recommended_data_structures": [
+      {
+        "type": "LRU Cache",
+        "ttl": 300,
+        "eviction": "Time-based + size-based",
+        "memory": "O(n) where n = request rate × 300s",
+        "collision_probability": "0% (exact match)"
+      },
+      {
+        "type": "Bloom Filter",
+        "ttl": 300,
+        "eviction": "Sliding window with periodic rebuild",
+        "memory": "O(k) bits per element (k ≈ 10 for 0.1% FP rate)",
+        "collision_probability": "Configurable (0.1% false positive acceptable)",
+        "note": "False positives reject valid requests (rare but acceptable)"
+      },
+      {
+        "type": "Redis SET",
+        "command": "SET nonce EX 300 NX",
+        "atomicity": "Atomic check-and-set",
+        "memory": "O(n) distributed across cluster",
+        "collision_probability": "0%"
+      }
+    ],
+    "eviction_policy": "Sweep every 60s to remove expired nonces (TTL-based)",
+    "memory_attack_mitigation": "Max nonces stored = rate_limit × 300s (bounded by rate limiting)"
+  },
+  "audience_binding_test_cases": [
+    {
+      "name": "Production → Staging replay",
+      "production_server_pubkey": "03prod_server_key...",
+      "staging_server_pubkey": "03staging_server_key...",
+      "envelope_audience": "SHA256(prod_server_pubkey)",
+      "verifying_server": "staging",
+      "expected_result": "reject",
+      "error_code": "AUDIENCE_MISMATCH",
+      "reason": "Cross-deployment replay blocked by audience binding"
+    },
+    {
+      "name": "Customer A → Customer B replay (multi-tenant)",
+      "customer_a_server_pubkey": "03customer_a_key...",
+      "customer_b_server_pubkey": "03customer_b_key...",
+      "envelope_audience": "SHA256(customer_a_pubkey)",
+      "verifying_server": "Customer B",
+      "expected_result": "reject",
+      "error_code": "AUDIENCE_MISMATCH",
+      "reason": "Cross-tenant replay blocked"
+    }
+  ],
+  "spec_compliance_tests": [
+    {
+      "name": "Timestamp window exactly 300 seconds",
+      "timestamp": 1714122000,
+      "verification_time_accept": 1714122300,
+      "elapsed_accept": 300,
+      "verification_time_reject": 1714122301,
+      "elapsed_reject": 301,
+      "expected_result_300s": "accept",
+      "expected_result_301s": "reject",
+      "reason": "Window is exactly 300s, not 299s or 301s"
+    },
+    {
+      "name": "Nonce retention exactly 300 seconds",
+      "nonce_first_seen": 1714122000,
+      "verification_time_reject": 1714122299,
+      "elapsed_299s": 299,
+      "verification_time_accept": 1714122301,
+      "elapsed_301s": 301,
+      "expected_result_299s": "reject (NONCE_REUSED)",
+      "expected_result_301s": "accept (nonce evicted, but TIMESTAMP_EXPIRED)",
+      "reason": "Nonce store TTL matches timestamp window"
+    }
+  ],
+  "signature_verification_tests": {
+    "description": "Cross-domain signature rejection (§9.3 obligation 8)",
+    "domain_tags": {
+      "conv_v1": "SIGIL-CONV-V1\\x00",
+      "auth_v1": "SIGIL-AUTH-V1\\x00",
+      "mpa_v1": "SIGIL-MPA-V1\\x00",
+      "decrypt_v1": "SIGIL-DECRYPT-V1\\x00"
+    },
+    "vectors": [
+      {
+        "name": "CONV-V1 signature rejected under AUTH-V1 verification",
+        "private_key_hex": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+        "public_key_hex": "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6",
+        "message_utf8": "{\"action\":\"challenge.respond\"}",
+        "signed_with_domain": "SIGIL-CONV-V1\\x00",
+        "verified_with_domain": "SIGIL-AUTH-V1\\x00",
+        "expected_result": "reject",
+        "error_code": "INVALID_SIGNATURE",
+        "reason": "Different domain tags produce different hashes"
+      },
+      {
+        "name": "High-S signature rejected (BIP-62 violation)",
+        "description": "Signature with S > curve_order/2 must be rejected",
+        "expected_result": "reject",
+        "error_code": "MALFORMED_SIGNATURE",
+        "reason": "Prevents signature malleability"
+      }
+    ]
+  },
+  "implementation_notes": {
+    "timestamp_calculation": "abs(current_time_unix - message.timestamp)",
+    "nonce_format": "16 random bytes, hex-encoded (32 characters)",
+    "audience_format": "SHA256(server_public_key_compressed) as hex string (64 characters)",
+    "domain_tag": "SIGIL-CONV-V1\\x00 (16 bytes) prepended before SHA256 hashing",
+    "error_response_timing": "Constant-time 'ENVELOPE_INVALID' response (prevents oracle attacks)",
+    "server_logging": "Log specific rejection reason server-side, return generic error to client",
+    "clock_sync_requirement": "NTP or similar (300s window tolerates reasonable clock drift)"
+  }
+}
